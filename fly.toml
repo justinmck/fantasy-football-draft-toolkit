@@ -1,8 +1,11 @@
 # One machine, one volume, always on. The reasoning is in docs/HOSTING.md; the
 # short version is that rate limits, draft sessions and the job pool are all
 # in-process, and the SQLite files must outlive a deploy.
-app = "draft-assistant"
-primary_region = "iad"
+app = "5q-draft-tool"
+# You and the league are on the US west coast, and the volume pins the machine
+# to whichever region it is created in - moving later means a new volume and
+# copying the SQLite files across.
+primary_region = "sjc"
 
 [build]
   dockerfile = "Dockerfile"
@@ -17,6 +20,29 @@ primary_region = "iad"
   # Set to the real frontend origin before going live. Validated at startup:
   # https only in prod, no "*", no trailing path.
   API_ORIGINS = "https://CHANGE-ME.pages.dev"
+
+  # Behind Fly's proxy every request arrives from a Fly edge address, so
+  # `client_ip()` would hand the same key to the rate limiter for everyone -
+  # and `limit_auth_connect` allows five sign-in attempts per IP. One person
+  # fumbling their cookies would 429 the whole league. Fly appends the real
+  # client address to X-Forwarded-For, one hop, which is what these two enable.
+  # Only ever set this when actually behind a trusted proxy: it makes the
+  # limiter's key attacker-supplied otherwise.
+  TRUSTED_PROXY = "1"
+  TRUSTED_PROXY_HOPS = "1"
+
+# A history pull runs for minutes after its HTTP response has returned, and
+# nothing drains the job pool on shutdown. Fly's default kill_timeout is five
+# seconds, so a deploy lands squarely on top of an in-flight pull. Two minutes
+# lets most of one finish; a deploy started during a pull waits that long.
+kill_timeout = "120s"
+
+[deploy]
+  # One machine holding one volume cannot roll: there is nowhere to shift
+  # traffic to, and two machines must never both mount this data. Immediate
+  # replacement is the honest description of what happens, and saying so beats
+  # letting Fly discover it.
+  strategy = "immediate"
 
 [[mounts]]
   source = "draft_data"
@@ -47,4 +73,6 @@ primary_region = "iad"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  # Measured at ~122 MB resident under a heavy pandas workload, so this is
+  # roughly 2x headroom and half the memory bill.
+  memory = "256mb"
