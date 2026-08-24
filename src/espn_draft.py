@@ -514,10 +514,21 @@ class EspnDraftClient:
     def _url(self) -> str:
         return f"{BASE}/seasons/{self.year}/segments/0/leagues/{self.league_id}"
 
+    # The draft view is the one thing that changes every few seconds during a
+    # live draft, and it is served through a CDN. A validator that goes stale -
+    # or is keyed on the league rather than on this view - produces an endless
+    # run of 304s while picks are actually being made: polling looks healthy,
+    # every request is a 200 to the browser, and no pick ever arrives. The
+    # bandwidth saved is not worth being blind during the one hour this tool
+    # exists for, so this view always asks for a fresh body.
+    NO_CACHE_VIEWS = {"mDraftDetail"}
+
     def _http_fetch(self, view: str) -> dict | None:
         """Returns the payload, or None for 304 Not Modified."""
         headers = {}
-        if view in self._etags:
+        if view in self.NO_CACHE_VIEWS:
+            headers["Cache-Control"] = "no-cache"
+        elif view in self._etags:
             headers["If-None-Match"] = self._etags[view]
         try:
             resp = self._session.get(

@@ -517,6 +517,12 @@ def espn_sync(session_id: str, p: Principal = Depends(require_espn)):
             return _sync_payload(s, sync, new_picks=[])
 
         sync.status, sync.message, sync.last_ok = "ok", None, now
+        # A live draft is an hour long and unrepeatable. One line per poll that
+        # actually reached ESPN turns "it isn't getting picks" from a guess into
+        # a log grep.
+        log.info("sync %s: snapshot=%s picks=%s", session_id[:8],
+                 "unchanged" if snapshot is None else "new",
+                 "-" if snapshot is None else len(snapshot.picks))
         if snapshot is None:
             # 304 Not Modified: nothing changed. The cheapest path, and the one
             # most polls take.
