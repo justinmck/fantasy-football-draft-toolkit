@@ -195,6 +195,109 @@ const DraftWhenChip = ({ draftAt, scheduled, unreadable, className = "" }) => {
 //
 // Fixed rather than scrolling, because it is the one thing that has to be
 // reachable at any point in a 1,000-row board.
+/**
+ * How much is left at each position, and what waiting costs.
+ *
+ * The board ranks players and never said anything about positions. VORP is
+ * measured against a replacement level fixed before the draft started, and the
+ * timing multiplier is about one player - neither answers "if I skip running
+ * backs this round, how much worse is the one I get next time?"
+ *
+ * Two numbers per position:
+ *
+ *  - **How many are left worth starting.** A positive VORP *is* the definition
+ *    of startable - better than the last player who'd start somewhere in the
+ *    league - so this is a count, not a threshold anyone picked.
+ *  - **The fall-off.** Best available now against the best likely to survive to
+ *    the next turn. A deep position has a small gap and can wait; a thin one
+ *    has a cliff, and the cliff is the reason to take the position rather than
+ *    the player.
+ *
+ * Read-only by design: it reports what the existing numbers already imply and
+ * does not feed back into the ranking, so what the board recommends cannot
+ * shift under a draft in progress.
+ */
+function PositionalOutlook({ pool, nextPick }) {
+  const rows = useMemo(() => {
+    const byPos = {};
+    for (const p of pool || []) {
+      const v = Number(p.base_value);
+      if (!p.position || !Number.isFinite(v)) continue;
+      (byPos[p.position] ||= []).push(p);
+    }
+    return Object.entries(byPos)
+      .map(([pos, list]) => {
+        list.sort((a, b) => Number(b.base_value) - Number(a.base_value));
+        const best = list[0];
+        // The best one with better-than-even odds of lasting. If nobody is
+        // likely to survive, the fall-off is to nothing - which is the honest
+        // answer rather than a missing one.
+        const survivor = list.find((x) => Number(x.availability) >= 0.5);
+        const bestVal = Number(best.base_value);
+        const nextVal = survivor ? Number(survivor.base_value) : 0;
+        const drop = Math.max(bestVal - nextVal, 0);
+        return {
+          pos, best, survivor, drop,
+          startable: list.filter((x) => Number(x.base_value) > 0).length,
+          dropPct: bestVal > 0 ? drop / bestVal : 0,
+        };
+      })
+      .sort((a, b) => b.dropPct - a.dropPct);
+  }, [pool]);
+
+  if (!rows.length) return null;
+  const top = rows[0];
+  const maxDrop = Math.max(...rows.map((r) => r.drop), 1);
+
+  return (
+    <div className="card p-4">
+      <h2 className="text-sm font-semibold text-ink">What's left by position</h2>
+      <p className="mb-3 mt-1 text-[11px] leading-relaxed text-ink-faint">
+        Players still worth a starting spot, and the drop from the best available
+        now to the best likely to last until pick{" "}
+        <span className="tabular">{nextPick ?? "?"}</span>.
+      </p>
+
+      {top.dropPct > 0.15 && (
+        <p className="mb-3 rounded border border-amber-400/20 bg-amber-500/5 px-2.5 py-1.5
+          text-[11px] leading-relaxed text-amber-200/90">
+          <strong>{top.pos}</strong> falls off hardest — {fmt(top.drop, 0)} VORP
+          between {top.best.player_name} and what's likely still there.
+        </p>
+      )}
+
+      <div className="space-y-2">
+        {rows.map((r) => (
+          <div key={r.pos} className="grid grid-cols-[2.5rem_2.5rem_minmax(0,1fr)_3rem] items-center gap-2">
+            <PositionChip position={r.pos} />
+            <span className="tabular text-right text-sm font-semibold text-ink">{r.startable}</span>
+            <div className="min-w-0">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
+                <div
+                  className={`h-full rounded-full ${
+                    r.dropPct > 0.3 ? "bg-rose-400"
+                      : r.dropPct > 0.15 ? "bg-amber-400" : "bg-emerald-400"}`}
+                  style={{ width: `${Math.max((r.drop / maxDrop) * 100, 2)}%` }}
+                />
+              </div>
+              <div className="mt-0.5 truncate text-[10px] text-ink-ghost">
+                {r.survivor ? `next likely ${r.survivor.player_name}` : "none likely to last"}
+              </div>
+            </div>
+            <span className="tabular text-right text-xs text-ink-muted">
+              {r.drop > 0 ? `−${fmt(r.drop, 0)}` : "—"}
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-[10px] leading-relaxed text-ink-ghost">
+        Count is players above replacement level — the bar is how much value walks
+        away if you wait.
+      </p>
+    </div>
+  );
+}
+
 function NavRail({ tab, onPick, items }) {
   return (
     <nav
@@ -2731,6 +2834,7 @@ export default function DraftBoard() {
             benchSlots={benchSlots}
             benchFilled={benchFilled}
           />
+          {mode === "live" && <PositionalOutlook pool={pool} nextPick={nextPick} />}
           <DraftLog draftLog={draftLog} />
         </aside>
       </main>
