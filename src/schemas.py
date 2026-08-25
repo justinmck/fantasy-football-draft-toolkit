@@ -12,6 +12,10 @@ class SessionCreate(BaseModel):
     # When omitted, need weighting stays flat for the whole draft.
     rounds: Optional[int] = Field(default=None, ge=1, le=40)
 
+class SessionReset(BaseModel):
+    session_id: str
+
+
 class PickBody(BaseModel):
     session_id: str
     player_id: int

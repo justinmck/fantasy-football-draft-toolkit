@@ -24,10 +24,10 @@ from src.auth import (
 )
 from src.schemas import (
     AnalysisRunBody, AuthConnectBody, EspnConnectBody, EspnDisconnectBody, SessionCreate,
-    PickBody, RecommendBody,
+    PickBody, RecommendBody, SessionReset,
 )
 from src import state as state_module
-from src.state import SESSIONS, new_session, get_session
+from src.state import SESSIONS, DraftSession, new_session, get_session
 from src.principal import Principal, require_espn, require_principal
 from src.leagues import assert_league
 from src.limits import limit_analysis_run, limit_auth_connect, refund_analysis_run
@@ -282,6 +282,10 @@ def _sync_payload(s, sync: DraftSync, new_picks=None) -> dict:
         **ctx,
         # `new_picks` is the event stream the ticker animates; the full log is
         # the authority that makes a missed poll or a page refresh self-healing.
+        # Picks ESPN itself reported, as distinct from the draft log, which
+        # counts hand-entered ones too. Gating "is ESPN driving?" on the log
+        # means the first manual pick answers yes and re-locks the board.
+        "espn_picks": (len(sync.snapshot.picks) if sync.snapshot else 0),
         "new_picks": new_picks if new_picks is not None else sync.last_new,
         "draft_log": s.draft_log,
         "roster_state": s.roster_state,
@@ -704,6 +708,41 @@ def pick(body: PickBody, p: Principal = Depends(require_principal)):
         "drafted": list(s.drafted_ids),
         "draft_log": s.draft_log,
     }
+
+@app.post("/session/reset")
+def reset_session(body: SessionReset, p: Principal = Depends(require_principal)):
+    """Clear every pick, keeping the session id.
+
+    Issuing a *new* id would orphan the ESPN sync, which is keyed on it: the
+    board would come back empty and also stop following the draft. So the
+    session is replaced in place.
+
+    The header's old Reset button only called `location.reload()`, which re-read
+    the same server-side session and brought every pick straight back - it reset
+    the page, not the draft.
+    """
+    sid = body.session_id
+    old = _get_session_or_404(sid, p)
+    fresh = DraftSession(old.teams, old.roster_need, rounds=old.rounds)
+    fresh.owner, fresh.created, fresh.last_seen = p.user_id, old.created, time.time()
+    SESSIONS[sid] = fresh
+    # Anything ESPN applied has to be re-applied rather than assumed still true,
+    # so drop the high-water mark it reconciles against.
+    sync = ESPN_SYNCS.get(sid)
+    if sync is not None:
+        sync.snapshot = None
+        sync.last_new = []
+    return {
+        "ok": True,
+        "roster_state": fresh.roster_state,
+        "depth": fresh.depth,
+        "picks_remaining": fresh.picks_remaining(),
+        "bench_slots": fresh.bench_slots(),
+        "bench_filled": fresh.bench_filled,
+        "drafted": list(fresh.drafted_ids),
+        "draft_log": fresh.draft_log,
+    }
+
 
 @app.post("/recommend")
 def rec(body: RecommendBody, p: Principal = Depends(require_principal)):

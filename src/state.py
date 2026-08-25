@@ -58,15 +58,27 @@ class DraftSession:
              overall_pick: int | None = None):
         """Record a pick and, if it's mine, allocate it to a roster slot.
 
-        NOT idempotent: `drafted_ids` is a set, but `draft_log` appends and
-        `roster_state` increments unconditionally, so replaying the same pick
-        double-counts a starting slot. Any caller that can see a pick more than
-        once - the ESPN poller does, on every poll - must dedupe before calling.
+        Idempotent on `player_id`. It used not to be, and the comment here said
+        so and left deduping to callers - which held for the ESPN poller, and
+        did not hold for a human clicking "Taken" twice before the row
+        disappeared. Three rapid clicks put the same player in the draft log
+        three times, each one consuming a roster slot and skewing every
+        recommendation after it.
+
+        A player can only be drafted once, so the second call is a no-op that
+        returns the slot the first one filled rather than an error: the caller
+        is a button, and the user's intent was satisfied by the first click.
 
         `overall_pick` is ESPN's own pick number, kept alongside our sequential
         `pick_number` because they diverge: ours counts what we've recorded,
         ESPN's is the true slot in the draft order. Manual drafts leave it None.
         """
+        if player_id in self.drafted_ids:
+            for entry in self.draft_log:
+                if entry["player_id"] == player_id:
+                    return entry.get("filled_slot")
+            return None
+
         position = normalize_position(position)
         self.drafted_ids.add(player_id)
         filled = self._allocate(position) if mine else None

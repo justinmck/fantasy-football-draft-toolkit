@@ -2193,8 +2193,14 @@ export default function DraftBoard() {
     [leagueId, handleStart]
   );
 
+  // Picks already in flight. The server is idempotent now, but firing four
+  // requests for one click still queued round trips and felt stuck.
+  const inFlight = useRef(new Set());
+
   const submitPick = useCallback(
     async (player, isMyPick) => {
+      if (inFlight.current.has(player.player_id)) return;
+      inFlight.current.add(player.player_id);
       // The player is leaving the board either way, so close their panel/row.
       setSelectedId((id) => (id === player.player_id ? null : id));
       setExpandedId((id) => (id === player.player_id ? null : id));
@@ -2222,6 +2228,8 @@ export default function DraftBoard() {
         await refreshRecommendations(sessionId, cp, nextMyPick(thisTurn + 1, mySlot, teams), riskAversion);
       } catch (e) {
         setErr(String(e));
+      } finally {
+        inFlight.current.delete(player.player_id);
       }
     },
     [mode, sessionId, mySlot, teams, refreshRecommendations, riskAversion]
@@ -2251,6 +2259,30 @@ export default function DraftBoard() {
     []
   );
   const handleOpenFull = useCallback((id) => setSelectedId(id), []);
+  // The old Reset called location.reload(), which re-read the same server-side
+  // session and brought every pick straight back - it reset the page, not the
+  // draft. Confirmed first: mid-draft this is not recoverable.
+  const resetDraft = useCallback(async () => {
+    if (!sessionId) { window.location.reload(); return; }
+    const n = draftLog.length;
+    if (n && !window.confirm(
+      `Clear all ${n} pick${n === 1 ? "" : "s"} and start this draft over?`)) return;
+    try {
+      const data = await apiPost("/session/reset", { session_id: sessionId });
+      setRosterState(data.roster_state);
+      setDepth(data.depth || {});
+      setPicksRemaining(data.picks_remaining);
+      setBenchSlots(data.bench_slots ?? null);
+      setBenchFilled(data.bench_filled ?? 0);
+      setDraftLog(data.draft_log);
+      setSelectedId(null);
+      setExpandedId(null);
+      await refreshRecommendations(sessionId, 1, nextMyPick(1, mySlot, teams), riskAversion);
+    } catch (e) {
+      setErr(String(e));
+    }
+  }, [sessionId, draftLog.length, refreshRecommendations, mySlot, teams, riskAversion]);
+
   const handleDraft = useCallback((p) => submitPick(p, true), [submitPick]);
   const handleTaken = useCallback((p) => submitPick(p, false), [submitPick]);
 
@@ -2343,7 +2375,15 @@ export default function DraftBoard() {
   // Read-only offline, and while ESPN is driving: manual clicks would be
   // silently reverted by the next sync, so the buttons say so by going away.
   // Disconnecting brings them straight back.
-  const readOnly = mode === "offline" || (sync.connected && sync.status !== "auth");
+  // "Connected" is not "driving". A live draft was unusable because the sync
+    // was healthy - green badge, 200s throughout - while ESPN reported an empty
+    // draft, which hid every manual button behind a sync that was never going
+    // to deliver a pick. Gate on evidence: `espn_picks` counts what ESPN itself
+    // returned, never a hand-entered pick, so the first manual pick cannot
+    // re-lock the board.
+    const espnDriving =
+      sync.connected && sync.status !== "auth" && (sync.espn_picks || 0) > 0;
+    const readOnly = mode === "offline" || espnDriving;
   // Resolved from the live pool each render, so an open panel picks up new
   // availability/score numbers when the board re-ranks behind it.
   const selectedPlayer = useMemo(
@@ -2460,7 +2500,8 @@ export default function DraftBoard() {
                   <span className="hidden sm:inline">Explain</span>
                   <ChevronDown size={12} className={showLegend ? "rotate-180 transition" : "transition"} />
                 </Button>
-                <Button onClick={() => window.location.reload()} title="Reset board" aria-label="Reset board">
+                <Button onClick={resetDraft} title="Clear every pick and start over"
+                        aria-label="Clear every pick and start over">
                   <RefreshCw size={12} />
                   <span className="hidden sm:inline">Reset</span>
                 </Button>
@@ -2678,7 +2719,8 @@ export default function DraftBoard() {
           </div>
         </div>
 
-        <aside className="space-y-4 lg:sticky lg:top-[60px] lg:self-start">
+        <aside className="space-y-4 lg:sticky lg:top-[60px] lg:self-start
+          lg:max-h-[calc(100vh-72px)] lg:overflow-y-auto scroll-slim">
           {mode === "live" && (
             <RiskControl value={riskAversion} onChange={setRiskAversion} pool={pool} />
           )}
