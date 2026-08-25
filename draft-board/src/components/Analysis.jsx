@@ -812,15 +812,24 @@ function Headline({ data, myTeamName }) {
   );
 }
 
-const Intro = ({ data, leagueName }) => (
+const Intro = ({ data, leagueName }) => {
+  const [open, setOpen] = useState(true);
+  return (
   <div className="card p-4 sm:p-5">
     <div className="label mb-1.5">
       {leagueName || "This league"}
       {data.seasons?.length ? ` · ${data.seasons.join(", ")}` : ""}
     </div>
-    <h1 className="text-lg font-semibold tracking-tight text-ink">
-      What the board is built on
-    </h1>
+    <button onClick={() => setOpen((v) => !v)} aria-expanded={open}
+            className="group flex items-center gap-2 text-left">
+      <h1 className="text-lg font-semibold tracking-tight text-ink">
+        What the board is built on
+      </h1>
+      <ChevronDown size={16} aria-hidden="true"
+        className={`shrink-0 text-ink-faint transition-transform group-hover:text-ink-muted ${
+          open ? "rotate-180" : ""}`} />
+    </button>
+    <div hidden={!open}>
     <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-ink-faint">
       <strong className="text-ink-muted">{leagueName || "This league"}</strong>'s own history,
       recomputed from the database on every load so it can never disagree with the board. Anything
@@ -841,8 +850,10 @@ const Intro = ({ data, leagueName }) => (
       it's to apply the three things a projection contains no information about at all, which are
       your roster, the clock, and how much the number can be trusted.
     </Verdict>
+    </div>
   </div>
-);
+  );
+};
 
 /**
  * Only lists sections that actually rendered.
@@ -920,6 +931,10 @@ const Group = ({ title, blurb, aside, children }) => {
 };
 
 const Contents = () => {
+  // Collapsible like everything else on this page. The summary tiles at the top
+  // already link to the five sections most people want, so the full index is
+  // the long tail rather than the first thing anyone needs.
+  const [open, setOpen] = useState(true);
   // Keyed as a string rather than a Set, so the "did this actually change?"
   // check below is a comparison rather than a deep equality walk.
   const [present, setPresent] = useState(null);
@@ -940,6 +955,15 @@ const Contents = () => {
   let n = 0;
   return (
     <nav className="card mt-3 p-3">
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open}
+              className="group mb-2 flex items-center gap-2 text-left">
+        <span className="label">Contents</span>
+        <span className="text-[10px] text-ink-ghost">{shown.length}</span>
+        <ChevronDown size={13} aria-hidden="true"
+          className={`shrink-0 text-ink-faint transition-transform group-hover:text-ink-muted ${
+            open ? "rotate-180" : ""}`} />
+      </button>
+      <div hidden={!open}>
       {groups.map((g) => (
         <div key={g} className="mb-2 last:mb-0">
           <div className="label mb-2">{g}</div>
@@ -961,6 +985,7 @@ const Contents = () => {
           </div>
         </div>
       ))}
+      </div>
     </nav>
   );
 };
