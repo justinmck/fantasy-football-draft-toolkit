@@ -95,13 +95,31 @@ function networkError() {
   return e;
 }
 
-/** True when the backend answers at all. Never throws. */
-async function backendIsUp() {
+/**
+ * "up" | "blocked" | "down". Never throws.
+ *
+ * A CORS rejection and a dead server look identical to `fetch` - both throw a
+ * bare TypeError - so this used to report a running backend as not running.
+ * That sends someone to start a server that is already up, which is the wrong
+ * place to look entirely. Opening the app on `127.0.0.1:5173` when the API
+ * allows `localhost:5173` is enough to trigger it.
+ *
+ * `mode: "no-cors"` is the discriminator: the response is opaque and unreadable,
+ * but it only resolves if something actually answered. Reachable but unreadable
+ * means the server is running and refusing this origin.
+ */
+async function backendStatus() {
   try {
     const res = await fetch(`${API_URL}/health`, { cache: "no-store" });
-    return res.ok;
+    if (res.ok) return "up";
   } catch {
-    return false;
+    // Could be either failure - fall through to tell them apart.
+  }
+  try {
+    await fetch(`${API_URL}/health`, { mode: "no-cors", cache: "no-store" });
+    return "blocked";
+  } catch {
+    return "down";
   }
 }
 
@@ -530,14 +548,34 @@ function LeagueMenu({ leagues, currentId, currentName, onSwitch, onReconnect, on
  * Sign-in is the one place that can't degrade, because there is nothing to
  * show without a server, so it has to explain itself instead.
  */
-const BackendDown = () => (
+const BackendDown = ({ status }) => (
   <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
-    <strong>The backend isn't running.</strong> Your ESPN details are fine — there's just nothing
-    at <code className="text-amber-100">{API_URL}</code> to send them to. Start it with:
-    <code className="mt-1.5 block rounded bg-surface-sunken px-2 py-1 text-[11px] text-amber-100">
-      uvicorn src.api:app
-    </code>
-    <span className="mt-1.5 block text-amber-300/70">then reload this page.</span>
+    {status === "blocked" ? (
+      <>
+        <strong>The backend is running, but refusing this page.</strong> It answered
+        at <code className="text-amber-100">{API_URL}</code> and then rejected the
+        request because this page is served from{" "}
+        <code className="text-amber-100">{window.location.origin}</code>, which is
+        not in its allowed origins. Either open the app at the address the API
+        expects, or restart it with this one allowed:
+        <code className="mt-1.5 block rounded bg-surface-sunken px-2 py-1 text-[11px] text-amber-100">
+          API_ORIGINS={window.location.origin}
+        </code>
+        <span className="mt-1.5 block text-amber-300/70">
+          `localhost` and `127.0.0.1` are different origins to a browser, even
+          though they are the same machine.
+        </span>
+      </>
+    ) : (
+      <>
+        <strong>The backend isn't running.</strong> Your ESPN details are fine — there's just
+        nothing at <code className="text-amber-100">{API_URL}</code> to send them to. Start it with:
+        <code className="mt-1.5 block rounded bg-surface-sunken px-2 py-1 text-[11px] text-amber-100">
+          uvicorn src.api:app
+        </code>
+        <span className="mt-1.5 block text-amber-300/70">then reload this page.</span>
+      </>
+    )}
   </div>
 );
 
@@ -549,17 +587,19 @@ function SignInScreen({ onSignIn, busy, error, notice }) {
   // is down *before* someone pastes two cookies into a form that cannot
   // possibly work - which is exactly how this failure presented: valid
   // credentials, a form that looked fine, and "Failed to fetch".
-  const [backendUp, setBackendUp] = useState(null);
+  // null = still checking; otherwise "up" | "blocked" | "down".
+  const [backend, setBackend] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
-    backendIsUp().then((ok) => !cancelled && setBackendUp(ok));
+    backendStatus().then((st) => !cancelled && setBackend(st));
     return () => { cancelled = true; };
   }, []);
 
   // The probe can pass and the backend still die before submit, so a network
   // failure reported back through `error` counts too.
-  const backendDown = backendUp === false || error === NETWORK_ERROR;
+  const backendDown =
+    (backend !== null && backend !== "up") || error === NETWORK_ERROR;
 
   const field =
     "mt-1.5 h-10 w-full rounded-lg border border-line bg-surface-panel px-3 font-mono text-xs " +
@@ -604,7 +644,7 @@ function SignInScreen({ onSignIn, busy, error, notice }) {
             />
           </label>
 
-          {backendDown && <BackendDown />}
+          {backendDown && <BackendDown status={backend === "blocked" ? "blocked" : "down"} />}
 
           {/* Suppressed when the backend is down - BackendDown already says it,
               and better than a raw error string would. */}
