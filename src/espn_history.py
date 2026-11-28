@@ -27,7 +27,7 @@ import logging
 
 import pandas as pd
 import requests
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from src.espn_draft import (
     AUTH_MESSAGE,
@@ -74,7 +74,7 @@ def _fetch(creds: EspnCredentials, url: str, params: dict,
         raise EspnUnavailable(UNAVAILABLE_MESSAGE) from None
 
 
-def _get(creds: EspnCredentials, league_id: str, year: int, view: str,
+def _get(creds: EspnCredentials, league_id: str, year: int, view: str | list[str],
          headers: dict | None = None) -> dict:
     """One view of one season, from whichever endpoint still serves it.
 
@@ -85,14 +85,20 @@ def _get(creds: EspnCredentials, league_id: str, year: int, view: str,
     migrated it - which is indistinguishable, from here, from the league
     genuinely not existing yet.
 
-    The fallback is only tried on a 404, so a league with nothing that year
-    still costs two cheap requests and every season that works costs one.
+    The fallback is tried on 404 *and* on 401/403, because ESPN answers the
+    modern path with 401 for some migrated seasons rather than 404 - for this
+    league, exactly 2018 and 2019, which `leagueHistory` serves fine. Treating
+    that 401 as an auth failure silently dropped both seasons from every pull,
+    and `available_seasons` hid it: one good season proves the cookies work, so
+    the 401s were swallowed as "the league didn't exist yet".
+
+    An auth error is therefore only raised when the *fallback* also rejects us.
+    A league with nothing that year still costs two cheap requests; every
+    season the modern path serves costs one.
     """
     resp = _fetch(creds, f"{BASE}/seasons/{year}/segments/0/leagues/{league_id}",
                   {"view": view}, headers)
-    if resp.status_code in (401, 403):
-        raise EspnAuthError(AUTH_MESSAGE)
-    if resp.status_code == 404:
+    if resp.status_code in (401, 403, 404):
         resp = _fetch(creds, f"{BASE}/leagueHistory/{league_id}",
                       {"view": view, "seasonId": year}, headers)
         if resp.status_code in (401, 403):
@@ -171,6 +177,61 @@ def _teams_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# ESPN's `winner` is the authoritative result, not a points comparison: a
+# later scoring correction can leave the two sides equal (or inverted) without
+# changing who the league recorded as having won that week.
+WINNER_OUTCOME = {"HOME": ("W", "L"), "AWAY": ("L", "W"), "TIE": ("T", "T")}
+
+
+def _team_weeks_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
+    """Week-by-week results, which nothing else we store carries.
+
+    Season totals can't answer anything about *when* a team won - starts,
+    streaks, collapses - and the notebook's original way of finding out walked
+    17 weeks of box scores per season. The `mMatchup` schedule has every
+    matchup of the season in one response, so this costs one request, not one
+    per week.
+
+    `is_playoff` comes from `matchupPeriodCount` on the `mSettings` view,
+    requested in the same call. Weeks past it are the bracket, where most of
+    the league isn't playing and a win means something different - and the
+    regular season has been 14 weeks in some years and 15 in others, so the
+    boundary can't be hardcoded. It is the single easiest thing to get wrong
+    in any "best/worst record" question.
+
+    `outcome` uses ESPN's own vocabulary - W/L/T, plus U for a week that
+    hasn't been played - so an in-progress season reads as unplayed rather
+    than as a loss.
+    """
+    schedule = payload.get("schedule") or []
+    settings = (payload.get("settings") or {}).get("scheduleSettings") or {}
+    regular_weeks = settings.get("matchupPeriodCount")
+
+    rows = []
+    for matchup in schedule:
+        home, away = matchup.get("home") or {}, matchup.get("away") or {}
+        # An odd team count gives someone a bye: one side is absent, and that
+        # is not a game anyone played.
+        if not home or not away:
+            continue
+        week = matchup.get("matchupPeriodId")
+        home_outcome, away_outcome = WINNER_OUTCOME.get(matchup.get("winner"), ("U", "U"))
+        for side, opponent, outcome in ((home, away, home_outcome),
+                                        (away, home, away_outcome)):
+            rows.append({
+                "league_id": str(league_id),
+                "year": year,
+                "week": week,
+                "team_id": side.get("teamId"),
+                "opponent_id": opponent.get("teamId"),
+                "score": side.get("totalPoints"),
+                "opponent_score": opponent.get("totalPoints"),
+                "outcome": outcome,
+                "is_playoff": None if regular_weeks is None else int(week > regular_weeks),
+            })
+    return pd.DataFrame(rows)
+
+
 def _drafts_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
     snapshot = parse_draft_detail(payload)
     rows = [{
@@ -233,14 +294,20 @@ def pull_season(creds: EspnCredentials, league_id: str, year: int) -> dict:
     """Everything one season contributes. Empty frames when it didn't exist."""
     teams = _teams_frame(_get(creds, league_id, year, "mTeam"), league_id, year)
     if teams.empty:
-        return {"teams": teams, "drafts": pd.DataFrame(), "players_stats": pd.DataFrame()}
+        return {"teams": teams, "drafts": pd.DataFrame(),
+                "players_stats": pd.DataFrame(), "team_weeks": pd.DataFrame()}
     drafts = _drafts_frame(_get(creds, league_id, year, "mDraftDetail"), league_id, year)
     players = _players_frame(
         _get(creds, league_id, year, "kona_player_info",
              headers={"x-fantasy-filter": json.dumps(PLAYER_FILTER)}),
         league_id, year,
     )
-    return {"teams": teams, "drafts": drafts, "players_stats": players}
+    # Both views in one request - ESPN accepts a repeated `view` parameter, and
+    # the playoff boundary is useless without the schedule it applies to.
+    team_weeks = _team_weeks_frame(
+        _get(creds, league_id, year, ["mMatchup", "mSettings"]), league_id, year)
+    return {"teams": teams, "drafts": drafts, "players_stats": players,
+            "team_weeks": team_weeks}
 
 
 def store_season(engine, league_id: str, year: int, frames: dict) -> dict:
@@ -250,9 +317,13 @@ def store_season(engine, league_id: str, year: int, frames: dict) -> dict:
     instead of doubling the data - the mistake NB02's ADP insert documents.
     """
     written = {}
+    # `team_weeks` arrived after the first databases were built, and `to_sql`
+    # below is what creates a table the first time - so the delete has to skip
+    # what isn't there yet rather than fail the whole pull.
+    existing = set(inspect(engine).get_table_names())
     with engine.begin() as conn:
         for table, df in frames.items():
-            if df is None or df.empty:
+            if df is None or df.empty or table not in existing:
                 continue
             conn.execute(
                 text(f"DELETE FROM {table} WHERE league_id = :lid AND year = :yr"),

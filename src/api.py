@@ -47,7 +47,9 @@ log = logging.getLogger(__name__)
 # ESPN's fantasy API stops serving league data somewhere around here; older
 # seasons return nothing and are skipped by `available_seasons` rather than
 # failing. Probing a year costs one request, so casting wide is cheap.
-EARLIEST_SEASON = 2010
+# 2009 is the oldest season this league actually returns; 2008 and earlier
+# 404 on both the modern and the `leagueHistory` path.
+EARLIEST_SEASON = 2009
 # A ceiling on one request's work, not on a league's age.
 MAX_SEASON_SPAN = 20
 

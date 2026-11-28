@@ -77,12 +77,34 @@ class TestHistoricalFallback:
         script["/leagueHistory/"] = FakeResponse(200, [])
         assert espn_history._get(CREDS, LEAGUE, 2011, "mTeam") == {}
 
-    def test_bad_cookies_do_not_trigger_a_second_doomed_request(self, calls):
+    def test_a_401_on_the_modern_path_still_falls_back(self, calls):
+        """ESPN answers 401 - not 404 - for some migrated seasons.
+
+        For this league that is exactly 2018 and 2019, both of which
+        `leagueHistory` serves perfectly well. Treating the 401 as an auth
+        failure dropped both seasons from every pull, and `available_seasons`
+        hid it: one good season proves the cookies work, so the 401s were
+        swallowed as "the league did not exist yet". 2018 is the only season
+        in league history with a 0-6 start in it.
+        """
+        seen, script = calls
+        script["/seasons/2018/"] = FakeResponse(401)
+        script["/leagueHistory/"] = FakeResponse(200, [{"teams": [{"id": 3}]}])
+        assert espn_history._get(CREDS, LEAGUE, 2018, "mTeam") == {"teams": [{"id": 3}]}
+        assert len(seen) == 2
+
+    def test_bad_cookies_raise_once_the_fallback_also_rejects(self, calls):
+        """The cost of the fix: genuinely bad cookies now spend two requests.
+
+        Worth it - a wasted request on a sign-in that was going to fail anyway
+        is cheaper than silently losing two seasons of league history.
+        """
         seen, script = calls
         script["/seasons/2016/"] = FakeResponse(401)
+        script["/leagueHistory/"] = FakeResponse(401)
         with pytest.raises(EspnAuthError):
             espn_history._get(CREDS, LEAGUE, 2016, "mTeam")
-        assert len(seen) == 1, "no point asking the fallback with rejected cookies"
+        assert len(seen) == 2
 
     def test_auth_failure_on_the_fallback_still_raises(self, calls):
         _, script = calls
@@ -178,3 +200,59 @@ class TestAuthFailureIsNotAlwaysAuthFailure:
         self._by_year(monkeypatch, table)
         out = espn_history.available_seasons(CREDS, LEAGUE, range(2010, 2026))
         assert out == sorted(out), "callers store seasons in order"
+
+
+def _matchup(week, home_id, home_pts, away_id, away_pts, winner):
+    return {"matchupPeriodId": week,
+            "home": {"teamId": home_id, "totalPoints": home_pts},
+            "away": {"teamId": away_id, "totalPoints": away_pts},
+            "winner": winner}
+
+
+class TestTeamWeeksFrame:
+    """Week-by-week results - the thing season totals cannot answer."""
+
+    def _payload(self, schedule, regular_weeks=14):
+        return {"schedule": schedule,
+                "settings": {"scheduleSettings": {"matchupPeriodCount": regular_weeks}}}
+
+    def test_one_matchup_becomes_a_row_for_each_side(self):
+        df = espn_history._team_weeks_frame(
+            self._payload([_matchup(1, 11, 104.0, 8, 85.0, "HOME")]), LEAGUE, 2018)
+        assert len(df) == 2
+        home = df[df.team_id == 11].iloc[0]
+        away = df[df.team_id == 8].iloc[0]
+        assert (home.outcome, away.outcome) == ("W", "L")
+        assert home.opponent_id == 8 and home.opponent_score == 85.0
+
+    def test_a_tie_is_a_tie_for_both_sides(self):
+        df = espn_history._team_weeks_frame(
+            self._payload([_matchup(5, 1, 90.0, 2, 90.0, "TIE")]), LEAGUE, 2021)
+        assert set(df.outcome) == {"T"}
+
+    def test_an_unplayed_week_is_U_not_a_loss(self):
+        """An in-progress season must not read as a losing streak."""
+        df = espn_history._team_weeks_frame(
+            self._payload([_matchup(7, 1, 0.0, 2, 0.0, "UNDECIDED")]), LEAGUE, 2026)
+        assert set(df.outcome) == {"U"}
+
+    def test_weeks_past_the_regular_season_are_flagged_as_playoffs(self):
+        """The boundary moves - 14 weeks some years, 15 in others."""
+        df = espn_history._team_weeks_frame(
+            self._payload([_matchup(14, 1, 100.0, 2, 90.0, "HOME"),
+                           _matchup(15, 1, 100.0, 2, 90.0, "HOME")]), LEAGUE, 2018)
+        assert set(df[df.week == 14].is_playoff) == {0}
+        assert set(df[df.week == 15].is_playoff) == {1}
+
+    def test_a_bye_is_not_a_game(self):
+        """An odd team count leaves one side absent - nobody played."""
+        df = espn_history._team_weeks_frame(
+            self._payload([{"matchupPeriodId": 3, "home": {"teamId": 1, "totalPoints": 90.0},
+                            "away": {}, "winner": "UNDECIDED"}]), LEAGUE, 2015)
+        assert df.empty
+
+    def test_no_settings_leaves_the_playoff_flag_unknown(self):
+        """Better an honest null than a guessed boundary."""
+        df = espn_history._team_weeks_frame(
+            {"schedule": [_matchup(1, 1, 100.0, 2, 90.0, "HOME")]}, LEAGUE, 2018)
+        assert df.is_playoff.isna().all()
