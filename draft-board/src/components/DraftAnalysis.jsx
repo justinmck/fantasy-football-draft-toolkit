@@ -29,6 +29,35 @@ const POS_COLOR = {
 
 const fmt1 = (v) => (v == null ? "—" : Number(v).toFixed(1));
 
+/**
+ * Normal CDF, via Abramowitz & Stegun 7.1.26. Accurate to ~1e-7, which is
+ * several orders of magnitude finer than anything reported here needs.
+ */
+function normalCdf(z) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989422804014327 * Math.exp(-z * z / 2);
+  const p = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937
+            + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - p : p;
+}
+
+/**
+ * Two-tailed p for a correlation, via Fisher's z transform.
+ *
+ * r on its own says how tight a relationship is, not whether it is real: with
+ * twelve points an r of 0.5 is noise, and with two thousand it is certain.
+ * That is the thing a trend line drawn through a cloud most invites you to get
+ * wrong, so the number that answers it is reported beside it.
+ */
+function pValue(r, n) {
+  if (!(n > 3) || !Number.isFinite(r) || Math.abs(r) >= 1) return null;
+  const z = Math.atanh(r) * Math.sqrt(n - 3);
+  return Math.max(0, Math.min(1, 2 * (1 - normalCdf(Math.abs(z)))));
+}
+
+const fmtP = (p) =>
+  p == null ? "" : p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`;
+
 /** Least-squares fit, for the "is this even a trend?" line. */
 function linearFit(points) {
   const n = points.length;
@@ -54,7 +83,16 @@ function linearFit(points) {
  * handler per circle: two thousand elements each with their own listener is
  * what makes a chart like this feel heavy.
  */
-function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, tip }) {
+const tick = (v) => {
+  const a = Math.abs(v);
+  return a >= 100 ? String(Math.round(v))
+       : a >= 10 ? v.toFixed(0)
+       : a >= 1 ? v.toFixed(1)
+       : v.toFixed(2);
+};
+
+function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, tip,
+                   invertY = false, yTick = tick }) {
   const [hover, setHover] = useState(null);
   const wrapRef = useRef(null);
 
@@ -72,12 +110,16 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
   const yPad = (yMax - yMin) * 0.08 || 1;
 
   const px = (x) => pad.l + ((x - xMin) / (xMax - xMin || 1)) * (W - pad.l - pad.r);
-  const py = (y) => pad.t + (1 - (y - (yMin - yPad)) / ((yMax + yPad) - (yMin - yPad) || 1))
-                            * (H - pad.t - pad.b);
+  // `invertY` flips the axis instead of negating the data. Negating meant the
+  // ticks read -1, -7, -14 for first, seventh and last place, and the fitted
+  // slope came back with its sign reversed - so the caption said "sloping
+  // down" while the line went up.
+  const frac = (y) => (y - (yMin - yPad)) / ((yMax + yPad) - (yMin - yPad) || 1);
+  const py = (y) => pad.t + (invertY ? frac(y) : 1 - frac(y)) * (H - pad.t - pad.b);
 
   const f = fit ? linearFit(points) : null;
   const yTicks = [yMin, (yMin + yMax) / 2, yMax];
-  const xTicks = [xMin, Math.round((xMin + xMax) / 2), xMax];
+  const xTicks = [xMin, (xMin + xMax) / 2, xMax];
 
   const onMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -100,7 +142,7 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
           <g key={i}>
             <line x1={pad.l} x2={W - pad.r} y1={py(t)} y2={py(t)} stroke={AXIS} />
             <text x={pad.l - 8} y={py(t) + 3.5} textAnchor="end" fontSize="10" fill={FAINT}>
-              {Math.round(t)}
+              {yTick(t)}
             </text>
           </g>
         ))}
@@ -127,7 +169,7 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
 
         {xTicks.map((t, i) => (
           <text key={i} x={px(t)} y={H - pad.b + 16} textAnchor="middle"
-                fontSize="10" fill={FAINT}>{t}</text>
+                fontSize="10" fill={FAINT}>{tick(t)}</text>
         ))}
         <text x={(W + pad.l) / 2} y={H - 6} textAnchor="middle" fontSize="10.5" fill={FAINT}>
           {xLabel}
@@ -147,7 +189,7 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
 
       {f && (
         <p className="mt-1 text-right text-[11px] text-ink-faint">
-          trend r = {f.r.toFixed(2)}
+          trend r = {f.r.toFixed(2)} · {fmtP(pValue(f.r, points.length))} · n = {points.length.toLocaleString()}
         </p>
       )}
     </div>
@@ -164,7 +206,7 @@ function Bars({ rows, format, note }) {
       {rows.map((r) => (
         <div key={r.label} title={r.title || ""}
              className="grid items-center gap-3 py-1.5 hover:bg-surface-hover/40"
-             style={{ gridTemplateColumns: "minmax(7rem,13rem) minmax(0,1fr) 4.5rem" }}>
+             style={{ gridTemplateColumns: "minmax(7rem,12rem) minmax(0,1fr) 6.5rem" }}>
           <span className="truncate text-[12.5px] text-ink">{r.label}</span>
           <span className="relative block h-2.5 w-full bg-surface-hover">
             <span className="absolute top-0 h-full"
@@ -176,6 +218,9 @@ function Bars({ rows, format, note }) {
           </span>
           <span className="text-right text-[12.5px] tabular-nums text-ink-muted">
             {format(r.value)}
+            {r.n != null && (
+              <span className="ml-1.5 text-[10.5px] text-ink-faint">n={r.n}</span>
+            )}
           </span>
         </div>
       ))}
@@ -210,6 +255,18 @@ export default function DraftAnalysis({ apiUrl, years }) {
     return years?.length ? all.filter((p) => years.includes(p.year)) : all;
   }, [data, years]);
 
+  const byRound = useMemo(() => {
+    const agg = {};
+    for (const p of picks) {
+      if (!p.round) continue;
+      (agg[p.round] ||= { label: `Round ${p.round}`, round: p.round, total: 0, n: 0 });
+      agg[p.round].total += p.vorp;
+      agg[p.round].n += 1;
+    }
+    return Object.values(agg).sort((a, b) => a.round - b.round)
+      .map((r) => ({ label: r.label, value: r.total / r.n, n: r.n }));
+  }, [picks]);
+
   const byPosition = useMemo(() => {
     const agg = {};
     for (const p of picks) {
@@ -219,7 +276,8 @@ export default function DraftAnalysis({ apiUrl, years }) {
       agg[p.position].n += 1;
     }
     return Object.values(agg)
-      .map((r) => ({ ...r, color: POS_COLOR[r.label], title: `${r.n} picks` }))
+      .map((r) => ({ label: r.label, value: r.value / r.n, n: r.n,
+                     color: POS_COLOR[r.label] }))
       .sort((a, b) => b.value - a.value);
   }, [picks]);
 
@@ -231,8 +289,10 @@ export default function DraftAnalysis({ apiUrl, years }) {
       agg[p.franchise].n += 1;
     }
     return Object.values(agg)
-      .filter((r) => r.n >= 10)
-      .map((r) => ({ label: r.label, value: r.total / r.n, title: `${r.n} picks` }))
+      // Twenty-five picks is roughly two drafts. Ten let a single good season
+      // top the table, which is a fact about sample size, not about drafting.
+      .filter((r) => r.n >= 25)
+      .map((r) => ({ label: r.label, value: r.total / r.n, n: r.n }))
       .sort((a, b) => b.value - a.value);
   }, [picks]);
 
@@ -247,7 +307,7 @@ export default function DraftAnalysis({ apiUrl, years }) {
       agg[k].n += 1;
     }
     return Object.values(agg).filter((r) => r.n >= 5)
-      .map((r) => ({ x: r.total / r.n, y: r.standing, ...r }));
+      .map((r) => ({ ...r, x: r.total / r.n, y: r.standing }));
   }, [picks]);
 
   const steals = useMemo(() => [...picks].filter((p) => p.adp != null)
@@ -293,14 +353,16 @@ export default function DraftAnalysis({ apiUrl, years }) {
       </Panel>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Panel title="Where the value sits, by position"
-               blurb="Total value above replacement returned by each position's drafted players.">
-          <Bars rows={byPosition} format={(v) => Math.round(v).toLocaleString()}
-                note="No picks in range." />
+        <Panel title="Where the value comes from, by round"
+               blurb="Average value per pick, by round. This is the shape the scatter above is
+                      made of: the drop is steep early and flat for most of the draft."
+               footnote="Later rounds thin out as league and draft size changed over the years.">
+          <Bars rows={byRound} format={fmt1} note="No picks in range." />
         </Panel>
 
         <Panel title="Who drafts best"
-               blurb="Average value per pick, by franchise. Ten-pick minimum, grouped by manager."
+               blurb="Average value per pick, by franchise. Twenty-five-pick minimum, grouped
+                      by manager."
                footnote="Average rather than total, so a manager with more seasons isn't
                          rewarded for volume alone.">
           <Bars rows={byFranchise} format={fmt1} note="Not enough picks in range." />
@@ -308,14 +370,31 @@ export default function DraftAnalysis({ apiUrl, years }) {
       </div>
 
       <Panel
+        title="By position — read with care"
+        blurb="Average value per pick at each position. This measures positional scarcity more
+               than it measures value: replacement level is the worst starter at that position,
+               so a position where everyone starts two sits against a much deeper baseline."
+        footnote="Which is why kickers appear to out-produce wide receivers. Only 171 kickers
+                  have ever been drafted here and nearly all were top-14 at the position, while
+                  680 drafted receivers are measured against roughly the 35th-best. Compare
+                  within a position, not across them."
+      >
+        <Bars rows={byPosition} format={fmt1} note="No picks in range." />
+      </Panel>
+
+      <Panel
         title="Did drafting well actually win anything?"
-        blurb="One dot per team-season: average draft value against where they finished. The
-               y-axis runs 1st at the top, so a line sloping down means better drafts really
-               did finish higher."
+        blurb="One dot per team-season: average draft value against where they finished.
+               First place is at the top, so a line rising to the right means better drafts
+               really did finish higher. A negative r says the same thing — finishing
+               position goes *down* as draft value goes up, and lower is better."
       >
         <Scatter
-          points={teamSeasons.map((r) => ({ ...r, y: -r.standing }))}
+          points={teamSeasons}
           xLabel="Average VORP per pick" yLabel="Finish (1st at top)" height={290}
+          invertY
+          // Finishing position is an integer; "7.5th place" is not a thing.
+          yTick={(v) => String(Math.round(v))}
           tip={(p) => (
             <>
               <span className="font-semibold text-ink">{p.franchise}</span>
@@ -348,9 +427,10 @@ const PickList = ({ rows }) => (
     {rows.map((p, i) => (
       <div key={`${p.year}-${p.pick}-${i}`}
            className="flex items-baseline justify-between gap-3 py-1.5 hover:bg-surface-hover/40">
-        <span className="min-w-0 truncate text-[13px] text-ink">
-          {p.player}
+        <span className="min-w-0 text-[13px] text-ink">
+          <span className="truncate">{p.player}</span>
           <span className="text-ink-faint"> · {p.position} · {p.year}</span>
+          <span className="block truncate text-[11.5px] text-ink-faint">{p.franchise}</span>
         </span>
         <span className="shrink-0 text-right text-[12.5px] tabular-nums text-ink-muted">
           pick {p.pick} · {fmt1(p.vorp)}
