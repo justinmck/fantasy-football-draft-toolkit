@@ -44,6 +44,24 @@ MAX_TOOL_TURNS = 12     # a runaway loop costs money, not just time
 # an unscoped query silently blends them.
 MCFL_LEAGUE_ID = "780575"
 
+# The league moved from standard scoring to PPR in 2024. This is the single
+# biggest discontinuity in the archive - average points per team-week jump from
+# ~77 to ~106 - and without it every cross-era points comparison is nonsense
+# and every "record" is just a post-2024 season. It is not recorded anywhere in
+# ESPN's data, so it lives here.
+PPR_FROM_SEASON = 2024
+
+# Franchise identity is the manager, not the team id and not the name - both
+# move around (see `_teams_frame` in src/espn_history.py). ESPN's first-listed
+# owner is the primary one, which is right everywhere except here: Peoria Peas
+# was co-owned by Jason and Gerald with Jason listed first, and the league
+# counts it as Gerald's. Keyed (year, team_id) so it can only ever affect the
+# seasons it names.
+OWNER_OVERRIDES = {
+    (2010, 2): "{CC33EEC0-A7E8-459B-936D-8CDF13479DEA}",   # Peoria Peas -> Gerald
+    (2011, 2): "{CC33EEC0-A7E8-459B-936D-8CDF13479DEA}",
+}
+
 
 def _db_path() -> Path:
     """The working database - the one the backfill writes to.
@@ -107,6 +125,13 @@ Seasons run 2009-2026. 2026 is in progress.
     season")? **The raw number is the answer.** Give it plainly. If the era
     matters, add one line underneath - do not lead with an adjusted ranking
     and bury the literal one.
+- **The league switched from standard scoring to PPR in 2024.** That is the
+  cause of the jump from roughly 77 to 106 points per team-week, not a change
+  in how good anyone is. Say so when it is relevant, and never present a
+  post-2024 points total as an all-time record without noting that seasons
+  before 2024 were scored differently. Nothing in the database records this -
+  it is stated here because it is the single most misleading thing about the
+  archive.
 - **`outcome` is 'U' for a week that has not been played.** An in-progress
   season will read as a long losing streak if you treat U as a loss. Exclude
   U, but see the next point.
@@ -354,3 +379,116 @@ def load_answer(answer_id: str, *, db: Path | None = None) -> dict | None:
     return {"id": row[0], "created_at": row[1], "question": row[2],
             "answer": row[3], "queries": json.loads(row[4]),
             "charts": json.loads(row[5])}
+
+
+# --- archive stats, for the tabs --------------------------------------------
+#
+# The bot answers questions someone thought to ask. These are the numbers worth
+# showing before anyone asks anything - and they cost a few milliseconds of SQL
+# rather than a model call, so the landing page is free to render them.
+
+def archive_stats(db: Path | None = None) -> dict:
+    """Season scoring and all-time franchise records for one league."""
+    path = db or _db_path()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                           "AND name='team_weeks'").fetchone():
+            return {"available": False}
+
+        # Points per team per *played* week, so a 14-week season and a 15-week
+        # one compare, and an in-progress season is not dragged down by the
+        # weeks it has not played yet.
+        scoring = [dict(r) for r in con.execute("""
+            SELECT tw.year,
+                   ROUND(AVG(tw.score), 1)        AS avg_score,
+                   COUNT(*)                       AS team_weeks,
+                   COUNT(DISTINCT tw.team_id)     AS teams
+            FROM team_weeks tw
+            WHERE tw.league_id = ? AND tw.outcome IN ('W','L','T') AND tw.is_playoff = 0
+            GROUP BY tw.year ORDER BY tw.year
+        """, (MCFL_LEAGUE_ID,))]
+        for r in scoring:
+            r["ppr"] = r["year"] >= PPR_FROM_SEASON
+            r["format"] = "PPR" if r["ppr"] else "Standard"
+
+        # Franchises are keyed on team_id, which survives the renames; the name
+        # shown is the most recent one they used.
+        franchises = [dict(r) for r in con.execute("""
+            WITH latest AS (
+                SELECT team_id, team_name,
+                       ROW_NUMBER() OVER (PARTITION BY team_id ORDER BY year DESC) AS rn
+                FROM teams WHERE league_id = ?
+            ),
+            sized AS (
+                SELECT year, COUNT(*) AS teams FROM teams
+                WHERE league_id = ? GROUP BY year
+            )
+            SELECT t.team_id,
+                   l.team_name                                   AS name,
+                   COUNT(*)                                      AS seasons,
+                   SUM(t.wins)                                   AS wins,
+                   SUM(t.losses)                                 AS losses,
+                   SUM(t.ties)                                   AS ties,
+                   SUM(CASE WHEN t.final_standing = 1 THEN 1 ELSE 0 END)          AS titles,
+                   SUM(CASE WHEN t.final_standing = s.teams THEN 1 ELSE 0 END)    AS last_places,
+                   ROUND(SUM(t.points_for) * 1.0 /
+                         NULLIF(SUM(t.wins + t.losses + t.ties), 0), 1)           AS ppg
+            FROM teams t
+            JOIN latest l ON l.team_id = t.team_id AND l.rn = 1
+            JOIN sized  s ON s.year = t.year
+            WHERE t.league_id = ? AND (t.wins + t.losses + t.ties) > 0
+            GROUP BY t.team_id ORDER BY 1
+        """, (MCFL_LEAGUE_ID, MCFL_LEAGUE_ID, MCFL_LEAGUE_ID))]
+
+        for f in franchises:
+            games = (f["wins"] or 0) + (f["losses"] or 0) + (f["ties"] or 0)
+            # Ties count a half, which is the only reading that keeps a 0-5-1
+            # season from scoring the same as 0-6.
+            f["win_pct"] = round(((f["wins"] or 0) + 0.5 * (f["ties"] or 0)) / games, 3) \
+                if games else 0.0
+            f["games"] = games
+
+        # Every team-season, which is what the Seasons view filters down.
+        standings = [dict(r) for r in con.execute("""
+            WITH sized AS (
+                SELECT year, COUNT(*) AS teams FROM teams
+                WHERE league_id = ? GROUP BY year
+            )
+            SELECT t.year, t.team_id, t.team_name AS name, t.owner_id,
+                   t.wins, t.losses, t.ties,
+                   t.points_for, t.points_against, t.final_standing,
+                   s.teams AS league_size
+            FROM teams t JOIN sized s ON s.year = t.year
+            WHERE t.league_id = ? AND (t.wins + t.losses + t.ties) > 0
+            ORDER BY t.year DESC, t.final_standing
+        """, (MCFL_LEAGUE_ID, MCFL_LEAGUE_ID))]
+
+        for r in standings:
+            games = (r["wins"] or 0) + (r["losses"] or 0) + (r["ties"] or 0)
+            r["win_pct"] = round(((r["wins"] or 0) + 0.5 * (r["ties"] or 0)) / games, 3) \
+                if games else 0.0
+            # Falls back to the slot when the owner is unknown, so a database
+            # that has not been re-pulled still groups sanely rather than
+            # collapsing every nameless team into one franchise.
+            r["owner_key"] = (OWNER_OVERRIDES.get((r["year"], r["team_id"]))
+                              or r["owner_id"] or f"team:{r['team_id']}")
+
+        # The label for each franchise: the most recent name that manager used.
+        latest = {}
+        for r in sorted(standings, key=lambda r: -r["year"]):
+            latest.setdefault(r["owner_key"], r["name"])
+        for r in standings:
+            r["franchise"] = latest[r["owner_key"]]
+
+        return {
+            "available": True,
+            "seasons": len(scoring),
+            "ppr_from": PPR_FROM_SEASON,
+            "scoring": scoring,
+            "standings": standings,
+            "franchises": sorted(franchises, key=lambda f: -f["win_pct"]),
+        }
+    finally:
+        con.close()

@@ -174,3 +174,23 @@ def fitted_leagues(engine) -> list[str]:
             "SELECT DISTINCT league_id FROM league_bias_meta "
             "WHERE league_id IS NOT NULL ORDER BY league_id"))
         return [str(r[0]).strip() for r in rows if r[0] is not None]
+
+
+def add_team_owner(engine) -> dict:
+    """Add `owner_id` / `owner_name` to `teams`.
+
+    Franchise identity in this archive is the manager, not the team id and not
+    the name - see `_teams_frame` in src/espn_history.py for why. The columns
+    stay empty until that league is re-pulled, which is harmless: the archive
+    falls back to grouping on team_id when the owner is unknown.
+    """
+    added = []
+    with engine.begin() as conn:
+        if not _table_exists(conn, "teams"):
+            return {"added": added}
+        cols = _columns(conn, "teams")
+        for col in ("owner_id", "owner_name"):
+            if col not in cols:
+                conn.execute(text(f"ALTER TABLE teams ADD COLUMN {col} TEXT"))
+                added.append(col)
+    return {"added": added}

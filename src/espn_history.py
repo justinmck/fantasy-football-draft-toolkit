@@ -157,10 +157,29 @@ def available_seasons(creds: EspnCredentials, league_id: str, years) -> list[int
 
 
 def _teams_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
+    """One row per team-season, carrying the manager as well as the name.
+
+    **`team_id` is a slot in the league, not a franchise, and the name is not
+    an identity either.** Both move. Gerald has owned three different slots
+    across the archive; the name "Jean Machine" followed a manager from slot 12
+    to slot 17 while slot 12 went to someone else. Grouping an "all-time
+    record" on either one silently splits one person's history into three rows
+    and merges two people's into one.
+
+    The member id is the thing that stays put, so it is stored alongside the
+    display name. First owner only: ESPN lists the primary first, and a
+    co-owned team otherwise has no single answer.
+    """
+    members = {m.get("id"): (f"{m.get('firstName', '')} {m.get('lastName', '')}").strip()
+               for m in (payload.get("members") or [])}
     rows = []
     for t in payload.get("teams") or []:
         record = ((t.get("record") or {}).get("overall") or {})
+        owners = t.get("owners") or []
+        owner_id = owners[0] if owners else None
         rows.append({
+            "owner_id": owner_id,
+            "owner_name": members.get(owner_id) or None,
             "team_id": t.get("id"),
             "team_name": t.get("name") or f"Team {t.get('id')}",
             "abbrev": t.get("abbrev"),

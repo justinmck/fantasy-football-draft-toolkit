@@ -16,7 +16,7 @@ from notebooks.config import CURRENT_SEASON, NEXT_SEASON
 from src.settings import API_ORIGINS, TEAMS
 from src.analysis import league_analysis
 from src.answer_page import render_page
-from src.ask import _db_path, ask, load_answer, save_answer
+from src.ask import _db_path, archive_stats, ask, load_answer, save_answer
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -46,7 +46,8 @@ from src.scoring import RISK_AVERSION
 from src.biases import fit_league_bias, load_league_bias, persist_league_bias
 from src.espn_history import available_seasons, pull_season, store_season
 from src.jobs import find_active, get_for as get_job_for, start
-from src.migrations import add_bias_league_id, add_league_id, fitted_leagues, seasons_for_league
+from src.migrations import (add_bias_league_id, add_league_id, add_team_owner,
+                            fitted_leagues, seasons_for_league)
 from src.espn_draft import (
     ESPN_SYNCS, DraftSync, EspnAuthError, EspnDraftClient, EspnUnavailable,
     all_teams, list_leagues, resolve_my_team_id, team_display,
@@ -81,6 +82,7 @@ try:
     add_league_id(engine, os.getenv("LEAGUE_ID"))
     # Same contract: additive, idempotent, and safe on every boot.
     add_bias_league_id(engine)
+    add_team_owner(engine)
 except Exception as exc:  # pragma: no cover - depends on DB permissions
     log.warning("could not prepare database: %s", exc)
 
@@ -883,6 +885,15 @@ def answer_chart(chart_id: str):
         raise HTTPException(404, "No such chart.")
     return FileResponse(path, media_type="image/png",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.get("/stats")
+def archive_stats_endpoint():
+    """Public, like the answer pages: it is league trivia, not credentials.
+
+    No model call, so it costs a few milliseconds of SQL rather than cents.
+    """
+    return archive_stats()
 
 
 # --- the frontend ------------------------------------------------------------

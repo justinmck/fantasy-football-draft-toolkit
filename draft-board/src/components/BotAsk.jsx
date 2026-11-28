@@ -1,29 +1,30 @@
-import React, { useCallback, useState } from "react";
-import { Check, Copy, Link2, Loader2, Send } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { ArrowUp, Check, ClipboardList, Copy, Link2, Loader2 } from "lucide-react";
 
-import { Button } from "./primitives";
+import ArchiveViews from "./ArchiveViews";
 
 /**
  * McFL-Bot: ask the league database a question in English.
  *
- * The Analysis tab answers the questions someone thought of in advance. This
- * answers the ones nobody did — "has anyone ever started 0-6?" — by letting the
- * model write SQL and read its own results back.
+ * Laid out as a reference desk rather than as another panel of the draft
+ * board - masthead, standfirst, one card that does the work - because this is
+ * a page people open once to settle an argument, not a dense live-draft tool.
+ * It keeps the app's dark palette; only the structure is borrowed.
  *
  * Two things here are load-bearing rather than decorative:
  *
- * **The copy-link button.** The answer is only half the point; the other half
- * is pasting it into the league's group chat, where the preview card renders
- * the headline and the chart inline. Without a one-tap way to get that link,
- * people screenshot the screen instead and the chart arrives as a blurry crop.
+ * **The copy-link button.** The answer is half the point; the other half is
+ * pasting it into the league's group chat, where the preview card renders the
+ * headline and the chart inline. Without a one-tap way to get that link people
+ * screenshot the screen instead, and the chart arrives as a blurry crop.
  *
  * **The SQL disclosure.** The model can write a wrong query as easily as a
  * right one, and a league stat nobody can check is worth less than no stat.
- * It is collapsed because most people will never open it, and present because
- * the one time it matters, it matters a lot.
+ * Collapsed because most people will never open it; present because the one
+ * time it matters, it matters a lot.
  *
  * Markdown is rendered into React elements rather than through
- * `dangerouslySetInnerHTML`, so model output cannot inject markup here at all.
+ * `dangerouslySetInnerHTML`, so model output cannot inject markup at all.
  */
 
 // --- a very small markdown subset, as React -------------------------------
@@ -33,7 +34,6 @@ import { Button } from "./primitives";
 // table, and tables were the point.
 
 function inline(text, keyPrefix) {
-  // Split on **bold** and `code`, keeping the delimiters' contents.
   const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.filter(Boolean).map((part, i) => {
     const key = `${keyPrefix}-${i}`;
@@ -64,12 +64,9 @@ function Markdown({ text }) {
   let i = 0;
 
   while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
+    const trimmed = lines[i].trim();
     if (!trimmed) { i += 1; continue; }
 
-    // Pipe table: header, divider, body.
     if (trimmed.startsWith("|") && isDivider(lines[i + 1])) {
       const header = cells(trimmed);
       i += 2;
@@ -79,13 +76,13 @@ function Markdown({ text }) {
         i += 1;
       }
       out.push(
-        <div key={`t-${i}`} className="my-3 overflow-x-auto scroll-slim">
-          <table className="w-full border-collapse text-[13px]">
+        <div key={`t-${i}`} className="my-5 overflow-x-auto scroll-slim">
+          <table className="w-full border-collapse text-[13.5px]">
             <thead>
               <tr>
                 {header.map((h, c) => (
-                  <th key={c} className="border-b border-line px-2.5 py-1.5 text-left
-                    font-semibold text-ink-muted whitespace-nowrap">
+                  <th key={c} className="whitespace-nowrap border-b-2 border-accent/50 px-3 py-2
+                    text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-faint">
                     {inline(h, `h${c}`)}
                   </th>
                 ))}
@@ -93,10 +90,9 @@ function Markdown({ text }) {
             </thead>
             <tbody>
               {body.map((row, r) => (
-                <tr key={r}>
+                <tr key={r} className="hover:bg-surface-hover/40">
                   {row.map((cell, c) => (
-                    <td key={c} className="border-b border-line/60 px-2.5 py-1.5
-                      text-ink whitespace-nowrap">
+                    <td key={c} className="whitespace-nowrap border-b border-line/70 px-3 py-2 text-ink">
                       {inline(cell, `r${r}c${c}`)}
                     </td>
                   ))}
@@ -111,7 +107,7 @@ function Markdown({ text }) {
 
     if (trimmed.startsWith("#")) {
       out.push(
-        <h3 key={`h-${i}`} className="mt-4 mb-1.5 text-sm font-semibold text-ink">
+        <h3 key={`h-${i}`} className="mt-7 mb-2 font-serif text-[19px] text-ink">
           {inline(trimmed.replace(/^#+\s*/, ""), `hh${i}`)}
         </h3>,
       );
@@ -126,8 +122,8 @@ function Markdown({ text }) {
         i += 1;
       }
       out.push(
-        <ul key={`u-${i}`} className="my-2 list-disc space-y-1 pl-5 text-[13.5px] leading-relaxed
-          text-ink-muted">
+        <ul key={`u-${i}`} className="my-3 list-disc space-y-1.5 pl-5 text-[14.5px]
+          leading-[1.65] text-ink-muted">
           {items.map((it, n) => <li key={n}>{inline(it, `li${n}`)}</li>)}
         </ul>,
       );
@@ -141,7 +137,7 @@ function Markdown({ text }) {
       i += 1;
     }
     out.push(
-      <p key={`p-${i}`} className="my-2 text-[13.5px] leading-relaxed text-ink-muted">
+      <p key={`p-${i}`} className="my-3 text-[14.5px] leading-[1.7] text-ink-muted">
         {inline(para.join(" "), `pp${i}`)}
       </p>,
     );
@@ -149,7 +145,66 @@ function Markdown({ text }) {
   return <>{out}</>;
 }
 
-// --- the panel -------------------------------------------------------------
+
+/**
+ * The answer as plain text, for pasting somewhere that has never heard of
+ * markdown - which is every group chat.
+ *
+ * Markdown tables are the problem: pasted raw they arrive as a wall of pipes.
+ * Columns are padded to a common width instead, which lines up in any monospace
+ * view and stays readable in a proportional one. Bold and backticks are
+ * dropped rather than carried through as punctuation.
+ */
+function toPlainText({ question, answer, url }) {
+  const strip = (t) => String(t).replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+  const lines = String(answer || "").split("\n");
+  const out = [];
+  let i = 0;
+
+  const isDiv = (l) => {
+    const t = (l || "").trim().replace(/^\||\|$/g, "");
+    return t.length > 0 && /^[-:\s|]+$/.test(t);
+  };
+  const cols = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => strip(c.trim()));
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith("|") && isDiv(lines[i + 1])) {
+      const table = [cols(trimmed)];
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith("|")) { table.push(cols(lines[i])); i += 1; }
+      const widths = table[0].map((_, c) =>
+        Math.max(...table.map((r) => (r[c] || "").length)));
+      table.forEach((r, n) => {
+        out.push(r.map((cell, c) =>
+          (cell || "").padEnd(c === r.length - 1 ? 0 : widths[c] + 2)).join("").trimEnd());
+        if (n === 0) out.push("-".repeat(Math.min(widths.reduce((a, b) => a + b + 2, 0), 48)));
+      });
+      out.push("");
+      continue;
+    }
+
+    if (!trimmed) { out.push(""); i += 1; continue; }
+    out.push(strip(trimmed.replace(/^#+\s*/, "").replace(/^[-*]\s+/, "- ")));
+    i += 1;
+  }
+
+  const body = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return `${question}\n\n${body}${url ? `\n\n${url}` : ""}`;
+}
+
+// Grounded in what the archive can actually answer well, and in the questions
+// that turned out to be interesting while building it.
+const SUGGESTIONS = [
+  "Has anyone ever started 0-6?",
+  "What are the worst full seasons?",
+  "Who has the most last-place finishes?",
+  "How has scoring changed across seasons?",
+];
+
+// --- the page --------------------------------------------------------------
 
 export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
   const [question, setQuestion] = useState("");
@@ -159,7 +214,20 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
   const [needsPassphrase, setNeedsPassphrase] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
   const [showSql, setShowSql] = useState(false);
+  const [stats, setStats] = useState(null);
+
+  // Free: plain SQL on the server, no model call, so it loads with the page
+  // rather than waiting for anyone to ask something.
+  useEffect(() => {
+    let live = true;
+    fetch(`${apiUrl}/stats`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (live) setStats(d); })
+      .catch(() => { /* the tables are a bonus; the ask box still works */ });
+    return () => { live = false; };
+  }, [apiUrl]);
 
   const submit = useCallback(async (text) => {
     const q = (text ?? question).trim();
@@ -175,14 +243,9 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
         headers: { "Content-Type": "application/json", ...getAuthHeaders() },
         body: JSON.stringify({ question: q }),
       });
-      if (res.status === 401) {
-        // Not signed in for the bot yet — this is the normal first visit, not
-        // an error worth shouting about.
-        setNeedsPassphrase(true);
-        return;
-      }
+      if (res.status === 401) { setNeedsPassphrase(true); return; }
       if (res.status === 429) {
-        setError("Easy — that's a lot of questions. Try again in a minute.");
+        setError("That's a lot of questions. Try again in a minute.");
         return;
       }
       if (!res.ok) {
@@ -198,6 +261,10 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
     }
   }, [apiUrl, getAuthHeaders, busy, question]);
 
+  // `getAuthHeaders` is a function, deliberately. Taking the headers as a plain
+  // prop froze them at the parent's last render - before the passphrase has
+  // been exchanged for a token - so unlocking worked and the very next question
+  // still went out unauthenticated and came back 401.
   const join = useCallback(async () => {
     setError(null);
     try {
@@ -209,146 +276,248 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
       if (!res.ok) {
         setError(res.status === 401
           ? "That's not the league passphrase."
-          : "McFL-Bot isn't set up yet — the passphrase is missing on the server.");
+          : "McFL-Bot isn't set up yet - the passphrase is missing on the server.");
         return;
       }
       const { token } = await res.json();
       onToken?.(token);
       setNeedsPassphrase(false);
       setPassphrase("");
-      // They already asked once and got the prompt instead of an answer;
-      // making them press Ask again is a pointless second step.
       if (question.trim()) submit(question);
     } catch {
       setError("Can't reach the server.");
     }
   }, [apiUrl, passphrase, onToken, question, submit]);
 
-  const shareUrl = answer ? `${apiUrl}${answer.url}` : "";
+  // The page's own origin, not the API base: with the single-origin deploy
+  // they are the same, and this still produces a working link when `apiUrl`
+  // is the empty string.
+  const shareUrl = answer ? `${window.location.origin}${answer.url}` : "";
 
   const copy = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard is blocked in some contexts; the link is visible either way.
-    }
+    } catch { /* clipboard blocked; the link is visible either way */ }
   }, [shareUrl]);
 
+  const copyText = useCallback(async () => {
+    if (!answer) return;
+    try {
+      await navigator.clipboard.writeText(toPlainText({ ...answer, url: shareUrl }));
+      setCopiedText(true);
+      setTimeout(() => setCopiedText(false), 2000);
+    } catch { /* clipboard blocked */ }
+  }, [answer, shareUrl]);
+
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-16">
-      <header className="mb-4">
-        <h1 className="text-lg font-semibold text-ink">McFL-Bot</h1>
-        <p className="mt-0.5 text-[13px] text-ink-faint">
-          Ask the league's eighteen seasons anything. Answers come with the SQL behind them.
-        </p>
-      </header>
-
-      {needsPassphrase && (
-        <div className="card mb-4 p-4">
-          <p className="text-[13.5px] text-ink">One-time setup</p>
-          <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
-            Asking costs real money, so it's behind the league passphrase. Paste it once and
-            this device remembers.
-          </p>
-          <div className="mt-3 flex gap-2">
-            <input
-              type="password"
-              value={passphrase}
-              onChange={(e) => setPassphrase(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && join()}
-              placeholder="League passphrase"
-              className="h-9 flex-1 rounded border border-line bg-surface-sunken px-3 text-sm
-                text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none"
-            />
-            <Button onClick={join} tone="solid" size="md">Unlock</Button>
-          </div>
+    <div className="min-h-screen bg-surface">
+      {/* Masthead rule */}
+      <div className="border-b border-line bg-surface-sunken">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-5 py-2.5
+          text-[10.5px] uppercase tracking-[0.13em] text-ink-faint">
+          <span>McFL · Fantasy Football League</span>
+          <span className="hidden sm:inline">The Historical Archive · 2009–2026</span>
         </div>
-      )}
-
-      <div className="flex gap-2">
-        <input
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
-          placeholder="Has anyone ever started 0-6?"
-          maxLength={500}
-          className="h-11 flex-1 rounded-lg border border-line bg-surface-sunken px-3.5 text-sm
-            text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none"
-        />
-        <Button onClick={() => submit()} tone="solid" size="lg" disabled={busy || !question.trim()}>
-          {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-          {busy ? "Thinking" : "Ask"}
-        </Button>
       </div>
 
-      {busy && (
-        <p className="mt-4 text-[13px] text-ink-faint">
-          Writing SQL, running it, and reading the results — usually ten seconds or so.
+      <header className="border-b border-line">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-9">
+          <div>
+            <h1 className="font-serif text-[34px] leading-none tracking-[-0.01em] text-ink">
+              McFL Stats
+            </h1>
+            <p className="mt-2 text-[14px] text-ink-muted">
+              Every season has a story. Here are the numbers.
+            </p>
+          </div>
+          <div className="text-[12px] leading-relaxed text-ink-faint sm:text-right">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-good" />
+              Live archive
+            </span>
+            <p>18 seasons · 2,976 games</p>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl px-5 py-11">
+        <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
+          The McFL reference desk
         </p>
-      )}
+        <h2 className="mt-2.5 font-serif text-[42px] leading-[1.08] tracking-[-0.015em] text-ink">
+          Ask the archive.
+        </h2>
+        <p className="mt-3 text-[16px] text-ink-muted">
+          Eighteen seasons of league history, from 2009 to now.
+        </p>
 
-      {error && (
-        <div className="card mt-4 border-bad/30 p-3.5 text-[13px] text-bad">{error}</div>
-      )}
-
-      {answer && (
-        <article className="card mt-5 p-5">
-          <p className="text-[13px] text-ink-faint">{answer.question}</p>
-          <div className="mt-2">
-            <Markdown text={answer.answer} />
+        {/* The one card that does the work */}
+        <section className="mt-9 border-t-[3px] border-accent bg-surface-panel p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-serif text-[20px] text-ink">McFL Stat-Bot 🤖</h3>
+            <span className="text-[11.5px] text-ink-faint">Natural-language archive queries</span>
           </div>
+          <p className="mt-1 text-[14px] text-ink-muted">
+            Ask a question. Settle a debate. Check the record.
+          </p>
 
-          {(answer.charts || []).map((c) => (
-            <img
-              key={c.id}
-              src={`${apiUrl}/charts/${c.id}.png`}
-              alt={c.title || "chart"}
-              className="mt-3 w-full rounded-lg border border-line"
-            />
-          ))}
-
-          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-            <Button onClick={copy} tone="primary" size="md">
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? "Copied" : "Copy link for the group chat"}
-            </Button>
-            <a
-              href={shareUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs text-ink-faint hover:text-ink"
-            >
-              <Link2 size={13} /> Open the shareable page
-            </a>
-          </div>
-
-          {(answer.queries || []).length > 0 && (
-            <div className="mt-3">
-              <button
-                onClick={() => setShowSql((v) => !v)}
-                className="text-xs text-ink-faint hover:text-ink"
-              >
-                {showSql ? "Hide" : "Show"} the SQL behind this
-              </button>
-              {showSql && (
-                <div className="mt-2 space-y-2">
-                  {answer.queries.map((q, n) => (
-                    <div key={n}>
-                      <pre className="overflow-x-auto scroll-slim rounded bg-surface-sunken p-2.5
-                        font-mono text-[11.5px] leading-relaxed text-ink-muted">
-                        {q.sql}
-                      </pre>
-                      {q.error && <p className="mt-1 text-[11.5px] text-bad">{q.error}</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
+          {needsPassphrase && (
+            <div className="mt-4 border border-line bg-surface-sunken p-4">
+              <p className="text-[14px] text-ink">One-time setup</p>
+              <p className="mt-1 text-[13.5px] text-ink-muted">
+                Asking costs real money, so it's behind the league passphrase. Paste it
+                once and this device remembers.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <input
+                  type="password"
+                  value={passphrase}
+                  onChange={(e) => setPassphrase(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && join()}
+                  placeholder="League passphrase"
+                  className="h-10 flex-1 rounded-none border border-line bg-surface px-3
+                    text-[14px] text-ink outline-none focus:border-accent"
+                />
+                <button onClick={join}
+                        className="h-10 bg-accent-fill px-4 text-[13px] font-semibold text-white
+                          hover:bg-accent-fill-hover">
+                  Unlock
+                </button>
+              </div>
             </div>
           )}
-        </article>
-      )}
-    </main>
+
+          <div className="mt-4 flex flex-col gap-2 border border-line bg-surface p-2
+            sm:flex-row sm:items-center">
+            <input
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && submit()}
+              placeholder="What do you want to know?"
+              maxLength={500}
+              className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[16px] text-ink
+                placeholder:text-ink-faint outline-none"
+            />
+            <button
+              onClick={() => submit()}
+              disabled={busy || !question.trim()}
+              className="inline-flex h-11 items-center justify-center gap-2 bg-accent-fill px-5
+                text-[14px] font-semibold text-white transition-colors
+                hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {busy && <Loader2 size={15} className="animate-spin" />}
+              {busy ? "Thinking" : "Ask McFL Stat-Bot 🤖"}
+              {!busy && <ArrowUp size={15} />}
+            </button>
+          </div>
+
+          {!answer && !busy && (
+            <div className="mt-3.5 flex flex-wrap gap-1.5">
+              {SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => { setQuestion(s); submit(s); }}
+                  className="border border-line px-3 py-1.5 text-[12.5px] text-ink-muted
+                    transition-colors hover:border-accent/60 hover:text-ink"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <p className="mt-4 text-[11.5px] leading-relaxed text-ink-faint">
+            Answers are generated from the league database and come with the SQL behind
+            them. Figures come from ESPN's record of the league; if something looks wrong,
+            check the query.
+          </p>
+        </section>
+
+        {busy && (
+          <p className="mt-7 text-[14px] text-ink-muted">
+            Writing SQL, running it, and reading the results — usually ten seconds or so.
+          </p>
+        )}
+
+        {error && (
+          <div className="mt-7 border-l-[3px] border-bad bg-bad/10 px-4 py-3 text-[14px] text-bad">
+            {error}
+          </div>
+        )}
+
+        {answer && (
+          <article className="mt-10 border-t border-line pt-7">
+            <p className="font-serif text-[15px] italic text-ink-faint">{answer.question}</p>
+            <div className="mt-3">
+              <Markdown text={answer.answer} />
+            </div>
+
+            {(answer.charts || []).map((c) => (
+              <img
+                key={c.id}
+                src={`${apiUrl}/charts/${c.id}.png`}
+                alt={c.title || "chart"}
+                className="mt-5 w-full border border-line bg-white"
+              />
+            ))}
+
+            <div className="mt-7 flex flex-wrap items-center gap-3 border-t border-line pt-5">
+              <button onClick={copy}
+                      className="inline-flex h-10 items-center gap-2 bg-accent-fill px-4
+                        text-[13px] font-semibold text-white hover:bg-accent-fill-hover">
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied ? "Copied" : "Copy link for the group chat"}
+              </button>
+              <button onClick={copyText}
+                      className="inline-flex h-10 items-center gap-2 border border-line
+                        bg-surface-raised px-4 text-[13px] text-ink-muted
+                        hover:border-accent/50 hover:text-ink">
+                {copiedText ? <Check size={14} /> : <ClipboardList size={14} />}
+                {copiedText ? "Copied as text" : "Copy the answer as text"}
+              </button>
+              <a href={shareUrl} target="_blank" rel="noreferrer"
+                 className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-faint
+                   underline decoration-dotted underline-offset-2 hover:text-ink">
+                <Link2 size={13} /> Open the shareable page
+              </a>
+            </div>
+
+            {(answer.queries || []).length > 0 && (
+              <div className="mt-4">
+                <button onClick={() => setShowSql((v) => !v)}
+                        className="text-[12.5px] text-ink-faint underline decoration-dotted
+                          underline-offset-2 hover:text-ink">
+                  {showSql ? "Hide" : "Show"} the SQL behind this
+                </button>
+                {showSql && (
+                  <div className="mt-2.5 space-y-2">
+                    {answer.queries.map((q, n) => (
+                      <div key={n}>
+                        <pre className="overflow-x-auto scroll-slim border border-line
+                          bg-surface-sunken p-3 font-mono text-[12px] leading-relaxed text-ink-muted">
+                          {q.sql}
+                        </pre>
+                        {q.error && <p className="mt-1 text-[12px] text-bad">{q.error}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </article>
+        )}
+        <ArchiveViews stats={stats} />
+      </main>
+
+      <footer className="mt-16 border-t border-line">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2
+          px-5 py-6 text-[12px] text-ink-faint">
+          <span className="font-serif text-[14px] text-ink-muted">McFL Stats</span>
+          <span>Independent league archive · 2009–2026</span>
+        </div>
+      </footer>
+    </div>
   );
 }
