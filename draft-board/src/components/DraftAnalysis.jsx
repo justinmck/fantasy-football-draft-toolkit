@@ -92,7 +92,7 @@ const tick = (v) => {
 };
 
 function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, tip,
-                   invertY = false, yTick = tick }) {
+                   invertY = false, yTick = tick, markZeroCross = false, roundMarks }) {
   const [hover, setHover] = useState(null);
   const wrapRef = useRef(null);
 
@@ -151,6 +151,21 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
                 stroke="rgba(148,163,184,0.5)" strokeWidth="1" />
         )}
 
+        {/* Round boundaries. Drawn under the points, and derived from the
+            selected seasons rather than assumed: this league has run with 8,
+            10, 12 and 14 teams, so "round 6" is pick 41 in one era and 71 in
+            another. */}
+        {(roundMarks || []).map((m) => (
+          px(m.pick) > pad.l && px(m.pick) < W - pad.r ? (
+            <g key={m.round}>
+              <line x1={px(m.pick)} x2={px(m.pick)} y1={H - pad.b - 8} y2={H - pad.b}
+                    stroke={AXIS} strokeWidth="1" />
+              <text x={px(m.pick)} y={H - pad.b - 12} textAnchor="middle"
+                    fontSize="8.5" fill={FAINT} opacity="0.85">R{m.round}</text>
+            </g>
+          ) : null
+        ))}
+
         {points.map((p, i) => {
           const on = hover?.p === p;
           return (
@@ -166,6 +181,22 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
                 x2={px(xMax)} y2={py(f.slope * xMax + f.intercept)}
                 stroke="#e2e8f0" strokeWidth="1.8" strokeOpacity="0.8" />
         )}
+
+        {/* Where the fitted line crosses zero: the point at which the *average*
+            pick stops beating a replacement-level starter. */}
+        {markZeroCross && f && f.slope !== 0 && (() => {
+          const x0 = -f.intercept / f.slope;
+          if (!(x0 > xMin && x0 < xMax)) return null;
+          return (
+            <g>
+              <line x1={px(x0)} x2={px(x0)} y1={pad.t} y2={H - pad.b}
+                    stroke="#f87171" strokeWidth="1.3" strokeDasharray="4 3" opacity="0.9" />
+              <text x={px(x0) + 6} y={pad.t + 11} fontSize="9.5" fill="#f87171">
+                avg pick = replacement · #{Math.round(x0)}
+              </text>
+            </g>
+          );
+        })()}
 
         {xTicks.map((t, i) => (
           <text key={i} x={px(t)} y={H - pad.b + 16} textAnchor="middle"
@@ -189,7 +220,8 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
 
       {f && (
         <p className="mt-1 text-right text-[11px] text-ink-faint">
-          trend r = {f.r.toFixed(2)} · {fmtP(pValue(f.r, points.length))} · n = {points.length.toLocaleString()}
+          trend r = {f.r.toFixed(2)} · R² = {(f.r * f.r).toFixed(2)} ·{" "}
+          {fmtP(pValue(f.r, points.length))} · n = {points.length.toLocaleString()}
         </p>
       )}
     </div>
@@ -255,6 +287,30 @@ export default function DraftAnalysis({ apiUrl, years }) {
     return years?.length ? all.filter((p) => years.includes(p.year)) : all;
   }, [data, years]);
 
+  // Median first pick of each round across the selected seasons. Median, not
+  // minimum: with mixed league sizes the minimum would put every boundary at
+  // the eight-team position and compress the whole axis.
+  const roundMarks = useMemo(() => {
+    const firsts = {};
+    for (const p of picks) {
+      if (!p.round || !p.pick) continue;
+      const k = `${p.year}|${p.round}`;
+      firsts[k] = Math.min(firsts[k] ?? Infinity, p.pick);
+    }
+    const byRound = {};
+    for (const [k, v] of Object.entries(firsts)) {
+      const r = Number(k.split("|")[1]);
+      (byRound[r] ||= []).push(v);
+    }
+    return Object.entries(byRound)
+      .map(([r, vals]) => {
+        const sorted = vals.sort((a, b) => a - b);
+        return { round: Number(r), pick: sorted[Math.floor(sorted.length / 2)] };
+      })
+      .filter((m) => m.round > 1)
+      .sort((a, b) => a.round - b.round);
+  }, [picks]);
+
   const byRound = useMemo(() => {
     const agg = {};
     for (const p of picks) {
@@ -267,19 +323,23 @@ export default function DraftAnalysis({ apiUrl, years }) {
       .map((r) => ({ label: r.label, value: r.total / r.n, n: r.n }));
   }, [picks]);
 
+  // Measured over each position's own starter depth, not over everyone
+  // drafted - see the server note on `position_depth`.
   const byPosition = useMemo(() => {
+    const rows = (data?.position_depth || [])
+      .filter((r) => !years?.length || years.includes(r.year));
     const agg = {};
-    for (const p of picks) {
-      if (!p.position) continue;
-      (agg[p.position] ||= { label: p.position, value: 0, n: 0 });
-      agg[p.position].value += p.vorp;
-      agg[p.position].n += 1;
+    for (const r of rows) {
+      (agg[r.position] ||= { label: r.position, total: 0, n: 0 });
+      agg[r.position].total += r.mean_vorp * r.counted;
+      agg[r.position].n += r.counted;
     }
     return Object.values(agg)
-      .map((r) => ({ label: r.label, value: r.value / r.n, n: r.n,
+      .filter((r) => r.n)
+      .map((r) => ({ label: r.label, value: r.total / r.n, n: r.n,
                      color: POS_COLOR[r.label] }))
       .sort((a, b) => b.value - a.value);
-  }, [picks]);
+  }, [data, years]);
 
   const byFranchise = useMemo(() => {
     const agg = {};
@@ -334,10 +394,15 @@ export default function DraftAnalysis({ apiUrl, years }) {
                 each round is the point — late picks regularly beat early ones. Hover any dot
                 for the player. ${picks.length.toLocaleString()} picks shown.`}
         footnote="Coloured by position. Replacement level is set per season from that season's
-                  league size, so an eight-team year is not graded against a fourteen-team one."
+                  league size, so an eight-team year is not graded against a fourteen-team one.
+                  The red line is where the fitted trend crosses zero — past it the average
+                  pick no longer beats a replacement-level starter. The spread does not
+                  collapse there, though: the hits keep coming all draft, they just stop being
+                  the expectation."
       >
         <Scatter
-          points={scatter} xLabel="Draft pick" yLabel="VORP" height={330}
+          points={scatter} xLabel="Draft pick" yLabel="VORP" height={330} markZeroCross
+          roundMarks={roundMarks}
           colorOf={(p) => POS_COLOR[p.position] || ACCENT}
           tip={(p) => (
             <>
@@ -370,14 +435,15 @@ export default function DraftAnalysis({ apiUrl, years }) {
       </div>
 
       <Panel
-        title="By position — read with care"
-        blurb="Average value per pick at each position. This measures positional scarcity more
-               than it measures value: replacement level is the worst starter at that position,
-               so a position where everyone starts two sits against a much deeper baseline."
-        footnote="Which is why kickers appear to out-produce wide receivers. Only 171 kickers
-                  have ever been drafted here and nearly all were top-14 at the position, while
-                  680 drafted receivers are measured against roughly the 35th-best. Compare
-                  within a position, not across them."
+        title="Positional value, at starter depth"
+        blurb="Average value of the players who actually start: the top few at each position
+               each season, where 'few' is that season's league size times the lineup
+               requirement. Running backs are worth the early picks; defences are not."
+        footnote="Measured this way on purpose. Averaging over everyone drafted compares how
+                  deep people draft a position, not what it is worth - 680 drafted receivers
+                  are mostly unstartable and drag the mean to nothing, while nearly every
+                  drafted kicker is a starter. Same slice of each pool, so the six are
+                  comparable. n is the number of starter-slots counted."
       >
         <Bars rows={byPosition} format={fmt1} note="No picks in range." />
       </Panel>

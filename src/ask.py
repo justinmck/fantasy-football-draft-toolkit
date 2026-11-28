@@ -482,10 +482,52 @@ def archive_stats(db: Path | None = None) -> dict:
         for r in standings:
             r["franchise"] = latest[r["owner_key"]]
 
+        # Luck: wins you'd expect from your scores, against wins you got.
+        #
+        # Head-to-head records conflate scoring with the schedule - a team can
+        # outscore the league all year and lose to whoever happened to be hot.
+        # Expected wins fixes the schedule by asking, each week, what fraction
+        # of the league you outscored ("all-play"). The gap between that and
+        # the real record is the part of a season nobody controls.
+        weeks = con.execute("""
+            SELECT year, week, team_id, score, outcome FROM team_weeks
+            WHERE league_id = ? AND is_playoff = 0 AND outcome IN ('W','L','T')
+        """, (MCFL_LEAGUE_ID,)).fetchall()
+
+        by_week: dict = {}
+        for w in weeks:
+            by_week.setdefault((w["year"], w["week"]), []).append(w)
+
+        expected: dict = {}
+        for (year, _), rows_ in by_week.items():
+            n = len(rows_)
+            if n < 2:
+                continue
+            for r in rows_:
+                beat = sum(1 for o in rows_
+                           if o["team_id"] != r["team_id"] and r["score"] > o["score"])
+                tied = sum(0.5 for o in rows_
+                           if o["team_id"] != r["team_id"] and r["score"] == o["score"])
+                e = expected.setdefault((year, r["team_id"]), {"exp": 0.0, "act": 0.0, "n": 0})
+                e["exp"] += (beat + tied) / (n - 1)
+                e["act"] += 1.0 if r["outcome"] == "W" else 0.5 if r["outcome"] == "T" else 0.0
+                e["n"] += 1
+
+        name_of = {(r["year"], r["team_id"]): r["franchise"] for r in standings}
+        luck = [{
+            "year": y, "team_id": tid,
+            "franchise": name_of.get((y, tid)),
+            "expected": round(v["exp"], 2),
+            "actual": round(v["act"], 2),
+            "diff": round(v["act"] - v["exp"], 2),
+            "games": v["n"],
+        } for (y, tid), v in expected.items() if v["n"] >= 5 and name_of.get((y, tid))]
+
         return {
             "available": True,
             "seasons": len(scoring),
             "ppr_from": PPR_FROM_SEASON,
+            "luck": sorted(luck, key=lambda r: -r["diff"]),
             "scoring": scoring,
             "standings": standings,
             "franchises": sorted(franchises, key=lambda f: -f["win_pct"]),
@@ -586,6 +628,39 @@ def draft_analysis(engine=None, db: Path | None = None) -> dict:
                 "standing": rec.get("final_standing"),
             })
 
-    out = {"available": bool(picks), "years": years, "picks": picks}
+    # Positional value, measured at starter depth.
+    #
+    # Averaging VORP over *every* drafted player at a position does not compare
+    # positions, it compares how deep people draft them: 680 drafted receivers
+    # are mostly unstartable and drag the mean to zero, while nearly every
+    # drafted kicker is a starter. Taking the top `starters` at each position
+    # in each season - where starters is that league size times the lineup
+    # requirement - measures all six over the same slice of their own pool.
+    #
+    # Returned per (year, position) so the page can still filter by season.
+    need = {"QB": 1, "RB": 2, "WR": 2, "TE": 1, "K": 1, "DST": 1, "D/ST": 1}
+    teams_by_year = {}
+    for r in rows:
+        teams_by_year[r["year"]] = teams_by_year.get(r["year"], 0) + 1
+
+    grouped: dict = {}
+    for p_ in picks:
+        if p_["position"]:
+            grouped.setdefault((p_["year"], p_["position"]), []).append(p_["vorp"])
+
+    depth = []
+    for (year, pos), vals in grouped.items():
+        starters = max(1, round(need.get(pos, 1) * teams_by_year.get(year, 12)))
+        top = sorted(vals, reverse=True)[:starters]
+        depth.append({
+            "year": year, "position": pos,
+            "starters": starters,
+            "drafted": len(vals),
+            "mean_vorp": round(sum(top) / len(top), 1),
+            "counted": len(top),
+        })
+
+    out = {"available": bool(picks), "years": years, "picks": picks,
+           "position_depth": sorted(depth, key=lambda d: (d["year"], d["position"]))}
     _DRAFT_CACHE.update(key=key, value=out)
     return out

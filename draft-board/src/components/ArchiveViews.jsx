@@ -458,7 +458,7 @@ export default function ArchiveViews({ stats, apiUrl }) {
       <div className="mt-4">
         {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
           : view === "graphs"
-            ? <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }} franchises={recordRows} />
+            ? <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }} franchises={recordRows} years={years} />
             : <SortableTable columns={COLUMNS[view]} rows={rows} sort={sort} onSort={onSort} />}
       </div>
 

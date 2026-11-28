@@ -112,8 +112,17 @@ const Panel = ({ title, blurb, children, footnote }) => (
   </section>
 );
 
-export default function ArchiveGraphs({ stats, franchises }) {
+export default function ArchiveGraphs({ stats, franchises, years }) {
   if (!stats?.available) return null;
+
+  const inYears = (y) => !years?.length || years.includes(y);
+  const luck = (stats.luck || []).filter((r) => inYears(r.year));
+  const luckiest = luck.slice(0, 8).map((r) => ({
+    label: `${r.franchise} ${r.year}`, value: r.diff,
+  }));
+  const unluckiest = luck.slice(-8).reverse().map((r) => ({
+    label: `${r.franchise} ${r.year}`, value: r.diff,
+  }));
 
   const scoring = (stats.scoring || []).map((s) => ({
     x: s.year, y: s.avg_score, highlight: s.ppr,
@@ -162,6 +171,30 @@ export default function ArchiveGraphs({ stats, franchises }) {
         >
           <BarRows rows={byTitles} format={(v) => String(v)}
                    zeroNote="No titles recorded for the selected seasons." />
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel
+          title="Luckiest seasons"
+          blurb="Wins above what their scoring deserved. Expected wins asks, each week, what
+                 fraction of the league you outscored - so it keeps the scoring and throws away
+                 the schedule."
+        >
+          <BarRows rows={luckiest} format={(v) => `+${v.toFixed(1)}`}
+                   max={Math.max(...luck.map((r) => Math.abs(r.diff)), 1)}
+                   zeroNote="No seasons in range." />
+        </Panel>
+        <Panel
+          title="Unluckiest seasons"
+          blurb="The same number the other way: teams that scored like a contender and lost
+                 anyway, because the schedule put their good weeks against someone's better
+                 ones."
+        >
+          <BarRows rows={unluckiest.map((r) => ({ ...r, value: Math.abs(r.value) }))}
+                   format={(v) => `-${v.toFixed(1)}`}
+                   max={Math.max(...luck.map((r) => Math.abs(r.diff)), 1)}
+                   zeroNote="No seasons in range." />
         </Panel>
       </div>
 
