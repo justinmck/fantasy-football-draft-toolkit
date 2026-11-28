@@ -492,3 +492,100 @@ def archive_stats(db: Path | None = None) -> dict:
         }
     finally:
         con.close()
+
+
+# --- draft analysis, across the whole archive --------------------------------
+
+_DRAFT_CACHE: dict = {}
+
+
+def _db_fingerprint(path: Path) -> tuple:
+    """mtime and size, so the cache drops the moment the database is replaced."""
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def draft_analysis(engine=None, db: Path | None = None) -> dict:
+    """Every drafted pick in league history, with the value it returned.
+
+    The notebook figures this replaces were a single season rendered to PNG.
+    Serving the picks themselves instead lets the page draw any window of
+    seasons, and lets someone hover a dot and find out who it was.
+
+    VORP comes from `src/analysis.load_draft_season`, which sets replacement
+    level from *that season's* league size - this league has run anywhere from
+    eight to fourteen teams, and grading a 2010 draft against a fourteen-team
+    baseline would inflate every pick in it and hand an all-time leaderboard to
+    whoever played the most small-league seasons.
+
+    Cached on the database's mtime and size: it is ~2,800 picks over eighteen
+    seasons of pandas, which is too slow to redo on every page load and
+    instantly stale the moment the file is replaced.
+    """
+    from sqlalchemy import create_engine
+
+    from src.analysis import _Ctx, load_draft_season
+
+    path = db or _db_path()
+    key = _db_fingerprint(path)
+    if _DRAFT_CACHE.get("key") == key:
+        return _DRAFT_CACHE["value"]
+
+    # A league-scoped context, not a bare engine: every join in the draft query
+    # is filtered on league_id, and a context without one matches nothing and
+    # returns an empty frame for every season rather than failing.
+    base = engine or create_engine(f"sqlite:///{path}")
+    ctx = _Ctx(base, MCFL_LEAGUE_ID)
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            "SELECT year, team_id, team_name, owner_id FROM teams WHERE league_id = ?",
+            (MCFL_LEAGUE_ID,)).fetchall()
+    except sqlite3.Error:
+        rows = []
+    finally:
+        con.close()
+
+    owner_of, latest = {}, {}
+    for r in sorted(rows, key=lambda r: -r["year"]):
+        key_ = (OWNER_OVERRIDES.get((r["year"], r["team_id"]))
+                or r["owner_id"] or f"team:{r['team_id']}")
+        owner_of[(r["year"], r["team_id"])] = key_
+        latest.setdefault(key_, r["team_name"])
+
+    years = sorted({r["year"] for r in rows})
+    picks = []
+    for year in years:
+        try:
+            df = load_draft_season(ctx, year)
+        except Exception:                      # a season missing a table is not fatal
+            continue
+        if df is None or df.empty:
+            continue
+        for rec in df.to_dict("records"):
+            owner = owner_of.get((year, rec.get("team_id")))
+            vorp = rec.get("vorp")
+            if vorp is None or (isinstance(vorp, float) and not math.isfinite(vorp)):
+                continue
+            picks.append({
+                "year": year,
+                "pick": int(rec["pick"]) if rec.get("pick") is not None else None,
+                "round": int(rec["round"]) if rec.get("round") is not None else None,
+                "player": rec.get("player_name"),
+                "position": rec.get("position"),
+                "franchise": latest.get(owner) or rec.get("team_name"),
+                "vorp": round(float(vorp), 1),
+                "points": round(float(rec.get("points") or 0), 1),
+                "adp": (round(float(rec["adp"]), 1)
+                        if rec.get("adp") is not None and math.isfinite(rec["adp"] or float("nan"))
+                        else None),
+                "standing": rec.get("final_standing"),
+            })
+
+    out = {"available": bool(picks), "years": years, "picks": picks}
+    _DRAFT_CACHE.update(key=key, value=out)
+    return out

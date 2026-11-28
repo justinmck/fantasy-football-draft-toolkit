@@ -508,7 +508,7 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
             )}
           </article>
         )}
-        <ArchiveViews stats={stats} />
+        <ArchiveViews stats={stats} apiUrl={apiUrl} />
       </main>
 
       <footer className="mt-16 border-t border-line">

@@ -16,7 +16,8 @@ from notebooks.config import CURRENT_SEASON, NEXT_SEASON
 from src.settings import API_ORIGINS, TEAMS
 from src.analysis import league_analysis
 from src.answer_page import render_page
-from src.ask import _db_path, archive_stats, ask, load_answer, save_answer
+from src.ask import (_db_path, archive_stats, ask, draft_analysis, load_answer,
+                     save_answer)
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -885,6 +886,12 @@ def answer_chart(chart_id: str):
         raise HTTPException(404, "No such chart.")
     return FileResponse(path, media_type="image/png",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.get("/stats/draft")
+def draft_analysis_endpoint():
+    """Every drafted pick in league history. Cached on the database file."""
+    return draft_analysis(engine)
 
 
 @app.get("/stats")
