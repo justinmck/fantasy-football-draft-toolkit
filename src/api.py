@@ -1,15 +1,20 @@
 import logging
 import os
+import re
+import secrets
 import time
 from collections import OrderedDict
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
 
 from notebooks.config import CURRENT_SEASON, NEXT_SEASON
 from src.settings import API_ORIGINS, TEAMS
 from src.analysis import league_analysis
+from src.answer_page import render_page
+from src.ask import _db_path, ask, load_answer, save_answer
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -23,14 +28,17 @@ from src.auth import (
     verify,
 )
 from src.schemas import (
-    AnalysisRunBody, AuthConnectBody, EspnConnectBody, EspnDisconnectBody, SessionCreate,
+    AnalysisRunBody, AskBody, AuthConnectBody, BotJoinBody, EspnConnectBody,
+    EspnDisconnectBody,
+    SessionCreate,
     PickBody, RecommendBody, SessionReset,
 )
 from src import state as state_module
 from src.state import SESSIONS, DraftSession, new_session, get_session
 from src.principal import Principal, require_espn, require_principal
 from src.leagues import assert_league
-from src.limits import limit_analysis_run, limit_auth_connect, refund_analysis_run
+from src.limits import (limit_analysis_run, limit_ask, limit_auth_connect,
+                        limit_bot_join, refund_analysis_run)
 from src.recommender import recommend
 from src.scoring import RISK_AVERSION
 from src.biases import fit_league_bias, load_league_bias, persist_league_bias
@@ -777,3 +785,99 @@ def rec(body: RecommendBody, p: Principal = Depends(require_principal)):
         "adp_year": df.attrs.get("adp_year"),
         "year": body.year or NEXT_SEASON,
     }
+
+# --- McFL-Bot ---------------------------------------------------------------
+#
+# `/ask` is authenticated and rate limited because it spends money. The two
+# GETs below are deliberately *not*: Apple fetches an answer's URL from its own
+# servers, with no cookies, to build the iMessage preview card - so a page
+# behind auth would render as a bare grey link and the answer would never
+# appear in the group chat, which is the only reason permalinks exist. The id
+# is 128 bits of randomness instead: "anyone with the link", not "anyone".
+
+_CHART_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+
+
+@app.post("/bot/join")
+def bot_join(body: BotJoinBody, request: Request):
+    """Trade the league passphrase for a token that can ask questions.
+
+    Asking costs money, so it cannot be open to anyone who finds the URL - but
+    demanding ESPN cookies from someone who only wants to know who has never
+    won a title is absurd, and it is the kind of friction that means nobody
+    uses the thing. One shared word, pasted once, is the proportionate answer:
+    it makes the per-user rate limit meaningful (without it, a fresh guest
+    token is always one request away) and keeps onboarding to a single step.
+
+    Reading an answer stays public regardless - see the note above. Asking is
+    gated, sharing is not, which is exactly the right way round.
+    """
+    limit_bot_join(request)
+    expected = os.getenv("MCFL_BOT_PASSPHRASE")
+    if not expected:
+        raise HTTPException(503, "McFL-Bot is not configured: MCFL_BOT_PASSPHRASE is unset.")
+    # Constant-time: the comparison is against a secret, and a timing oracle on
+    # a short human-chosen word is a real shortcut.
+    if not secrets.compare_digest(body.passphrase, expected):
+        raise HTTPException(401, "That is not the league passphrase.")
+    return {"token": issue_guest()}
+
+
+def ask_principal(request: Request,
+                  x_device_token: str | None = Header(default=None)) -> Principal:
+    """Who is asking - and, in open mode, nobody has to say.
+
+    `MCFL_BOT_OPEN=1` means anyone with the link can ask: a fourteen-person
+    league is not going to paste a passphrase, and the real ceiling on what
+    this can cost was never the passphrase anyway - it is the global rate
+    limit below plus the spend cap on the API key itself.
+
+    It is opt-in rather than the default on purpose. An unset variable must
+    never be the thing that opens a billable endpoint to the internet, so
+    forgetting to configure this fails closed and asks for a passphrase.
+    """
+    existing = principal_for(x_device_token)
+    if existing is not None:
+        return existing
+    if os.getenv("MCFL_BOT_OPEN") == "1":
+        return principal_for(issue_guest())
+    raise HTTPException(401, "Ask for the league passphrase.")
+
+
+@app.post("/ask")
+def ask_endpoint(body: AskBody, p: Principal = Depends(ask_principal)):
+    limit_ask(p.user_id)
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        # A clear 503 rather than a 500 from deep inside the SDK: this is a
+        # deployment that is missing a secret, not a bug in the request.
+        raise HTTPException(503, "McFL-Bot is not configured: ANTHROPIC_API_KEY is unset.")
+    try:
+        result = ask(body.question)
+    except Exception:
+        log.exception("ask failed")
+        raise HTTPException(502, "McFL-Bot could not answer that one. Try again.")
+    answer_id = save_answer(result)
+    return {"id": answer_id, "url": f"/answers/{answer_id}", **result}
+
+
+@app.get("/answers/{answer_id}", response_class=HTMLResponse)
+def answer_page(answer_id: str):
+    """Public by design - see the note above."""
+    stored = load_answer(answer_id)
+    if stored is None:
+        raise HTTPException(404, "No such answer.")
+    return HTMLResponse(render_page(stored))
+
+
+@app.get("/charts/{chart_id}.png")
+def answer_chart(chart_id: str):
+    """Public, because it is the preview card's `og:image`."""
+    if not _CHART_ID.match(chart_id):
+        # The id goes into a filesystem path; anything but the alphabet the
+        # generator uses is refused rather than normalised.
+        raise HTTPException(404, "No such chart.")
+    path = _db_path().parent / "charts" / f"{chart_id}.png"
+    if not path.is_file():
+        raise HTTPException(404, "No such chart.")
+    return FileResponse(path, media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})

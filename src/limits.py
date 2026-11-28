@@ -138,3 +138,24 @@ def refund_analysis_run(user_id: str) -> None:
 def limit_default(request: Request) -> None:
     """A ceiling on everything else. Well above the board's 3s poll."""
     check("default", client_ip(request), rate_per_sec=4.0, burst=120)
+
+
+# Asking McFL-Bot costs real money per call, which none of the limits above do.
+# Two ceilings for two different failures: the per-user one stops one person
+# idly refreshing, and the global one is the actual bill cap - it is the only
+# thing standing between a loop somewhere and an unbounded invoice.
+def limit_ask(user_id: str) -> None:
+    """Thirty questions an hour each, bursty, for a fourteen-person league."""
+    check("ask", user_id, rate_per_sec=1 / 120, burst=5)
+    check("ask_global", "*", rate_per_sec=1 / 60, burst=20)
+
+
+def limit_bot_join(request: Request) -> None:
+    """Brute-forcing the league passphrase, per address.
+
+    Deliberately tighter than it feels necessary: the passphrase is the only
+    thing between a URL that will end up on the public internet and an API
+    budget, and it is going to be a word someone picked in a group chat.
+    """
+    check("bot_join", client_ip(request), rate_per_sec=1 / 60, burst=5)
+    check("bot_join_global", "*", rate_per_sec=1 / 10, burst=40)

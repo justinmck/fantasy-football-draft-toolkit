@@ -28,6 +28,8 @@ import {
 // opens first, so it's split out of the initial chunk rather than shipped to
 // every user who never clicks it.
 const Analysis = lazy(() => import("./components/Analysis"));
+// Same treatment: nobody lands on the board wanting to ask a question first.
+const BotAsk = lazy(() => import("./components/BotAsk"));
 import { LEGEND, RangeText, ReasonChips } from "./components/explain";
 import PlayerDetail from "./components/PlayerDetail";
 import { Badge, Button, Meter, PositionChip, SlotPips } from "./components/primitives";
@@ -1883,7 +1885,14 @@ export default function DraftBoard() {
   // row; `selectedId` is the full side panel.
   const [selectedId, setSelectedId] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
-  const [tab, setTab] = useState("board"); // "board" | "analysis"
+  const [tab, setTab] = useState("board"); // "board" | "analysis" | "bot"
+  const [botSeen, setBotSeen] = useState(false);
+  // Read once: this decides which app you are in, so it must not change
+  // under a re-render.
+  const [askOnly] = useState(
+    () => new URLSearchParams(window.location.search).has("ask")
+          || window.location.hash === "#ask",
+  );
   // Live ESPN state. `connected` gates whether pick numbers come from the
   // league or from local snake math.
   const [sync, setSync] = useState({ connected: false, status: null, ageSeconds: null,
@@ -2499,10 +2508,12 @@ export default function DraftBoard() {
       ? [{ id: "draftday", label: "Draft day", short: "Day", icon: <CalendarClock size={17} /> }]
       : []),
     { id: "analysis", label: "Analysis", short: "Stats", icon: <BarChart3 size={17} /> },
+    { id: "bot", label: "McFL-Bot", short: "Ask", icon: <Sparkles size={17} /> },
   ], [sync.connected]);
 
   const pickTab = useCallback((id) => {
     if (id === "analysis") setAnalysisSeen(true);
+    if (id === "bot") setBotSeen(true);
     setTab(id);
   }, []);
   const customSort = sort.key !== "utility" || sort.dir !== "desc";
@@ -2545,6 +2556,30 @@ export default function DraftBoard() {
           {restoring ? "Loading your league…" : "Signing you in…"}
         </div>
       </div>
+    );
+  }
+
+  // McFL-Bot, on its own, before the sign-in gate.
+  //
+  // The bot answers questions about the shared league database - it needs no
+  // ESPN credentials and no draft session. Leaving it inside the app shell
+  // meant anyone who just wanted to ask "has anyone ever started 0-6?" first
+  // had to dig their ESPN cookies out of a browser and pick a league, which is
+  // not a thing twelve other managers were ever going to do. This is the link
+  // that actually gets shared.
+  //
+  // A query parameter rather than a path, so it needs no SPA rewrite rule
+  // wherever the frontend is hosted.
+  if (askOnly) {
+    return (
+      <Suspense fallback={<div className="mx-auto max-w-3xl p-8 text-sm text-ink-faint">Loading McFL-Bot…</div>}>
+        <BotAsk
+          apiUrl={API_URL}
+          getAuthHeaders={authHeaders}
+          onToken={(token) => { deviceToken = token; saveDevice({ token }); }}
+          standalone
+        />
+      </Suspense>
     );
   }
 
@@ -2701,6 +2736,22 @@ export default function DraftBoard() {
               // The season switcher is rendered in the app header, so the page
               // publishes its season state up rather than owning the control.
               onSeasonNav={setSeasonNav}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {botSeen && (
+        <div hidden={tab !== "bot"}>
+          <Suspense fallback={<div className="mx-auto max-w-3xl p-8 text-sm text-ink-faint">Loading McFL-Bot…</div>}>
+            <BotAsk
+              apiUrl={API_URL}
+              getAuthHeaders={authHeaders}
+              // A passphrase token is a device token like any other, so it goes
+              // through the same store the ESPN sign-in uses - which also means
+              // someone already signed in for the draft board never sees the
+              // passphrase prompt at all.
+              onToken={(token) => { deviceToken = token; saveDevice({ token }); }}
             />
           </Suspense>
         </div>

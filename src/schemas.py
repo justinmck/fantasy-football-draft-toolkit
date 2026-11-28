@@ -70,3 +70,12 @@ class RecommendBody(BaseModel):
     # on value/need/timing; higher values increasingly prefer the safer player
     # when the board is close. Defaults to src/scoring.RISK_AVERSION.
     risk_aversion: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+class AskBody(BaseModel):
+    # Bounded because every character is billed, and because a megabyte of
+    # prose in the prompt is a denial-of-wallet rather than a question.
+    question: str = Field(min_length=3, max_length=500)
+
+
+class BotJoinBody(BaseModel):
+    passphrase: str = Field(min_length=1, max_length=200)
