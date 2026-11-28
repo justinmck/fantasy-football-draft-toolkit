@@ -1,7 +1,7 @@
 # One machine, one volume, always on. The reasoning is in docs/HOSTING.md; the
 # short version is that rate limits, draft sessions and the job pool are all
 # in-process, and the SQLite files must outlive a deploy.
-app = "5q-draft-tool"
+app = "mcfl-history"
 # You and the league are on the US west coast, and the volume pins the machine
 # to whichever region it is created in - moving later means a new volume and
 # copying the SQLite files across.
@@ -19,7 +19,10 @@ primary_region = "sjc"
   AUTH_DB_URL  = "sqlite:////data/auth.db"
   # Set to the real frontend origin before going live. Validated at startup:
   # https only in prod, no "*", no trailing path.
-  API_ORIGINS = "https://CHANGE-ME.pages.dev"
+  # Single origin: the API serves the frontend, so browsers never make a
+  # cross-origin request and this is belt-and-braces. Still validated at
+  # startup, and still must be https with no trailing path.
+  API_ORIGINS = "https://mcflstats.com"
 
   # Behind Fly's proxy every request arrives from a Fly edge address, so
   # `client_ip()` would hand the same key to the rate limiter for everyone -
@@ -73,6 +76,10 @@ kill_timeout = "120s"
 
 [[vm]]
   size = "shared-cpu-1x"
-  # Measured at ~122 MB resident under a heavy pandas workload, so this is
-  # roughly 2x headroom and half the memory bill.
-  memory = "256mb"
+  # 256mb was measured at ~122 MB resident under a heavy pandas workload -
+  # before McFL-Bot existed. The first `/ask` on the deployed app was OOM
+  # killed mid-request (anon-rss 155 MB, total-vm 544 MB): the Anthropic SDK
+  # on top of pandas/numpy/scipy does not fit in the old ceiling, and the
+  # symptom is a 502 and a machine reboot rather than an error anyone can
+  # read. Doubling it is the cheapest honest fix.
+  memory = "512mb"

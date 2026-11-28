@@ -3,12 +3,14 @@ import os
 import re
 import secrets
 import time
+from pathlib import Path
 from collections import OrderedDict
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from notebooks.config import CURRENT_SEASON, NEXT_SEASON
 from src.settings import API_ORIGINS, TEAMS
@@ -881,3 +883,22 @@ def answer_chart(chart_id: str):
         raise HTTPException(404, "No such chart.")
     return FileResponse(path, media_type="image/png",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+# --- the frontend ------------------------------------------------------------
+#
+# Served from the same origin as the API. Two origins would mean CORS on every
+# request, a second deploy target, a build-time `VITE_API_URL` that silently
+# points at localhost when you get it wrong, and share links living on an
+# `api.` subdomain - all for 1.3 MB of static files that uvicorn can serve to
+# fourteen people without noticing.
+#
+# Mounted *last*, on purpose: a mount at "/" matches every path, so registering
+# it earlier would shadow /ask, /answers and /charts. Guarded by `is_dir` so
+# the test suite and a backend-only dev run still import this module when the
+# bundle has not been built.
+_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "draft-board" / "dist"
+if _FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=_FRONTEND_DIR, html=True), name="frontend")
+else:
+    log.info("No frontend bundle at %s - serving the API only.", _FRONTEND_DIR)

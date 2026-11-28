@@ -52,6 +52,9 @@ COPY --chown=app:app notebooks/config.py ./notebooks/config.py
 # The shipped 0.4 MB subset, copied into the volume on first boot. Carries no
 # account ids and no real team names - see notebooks/build_reference_db.py.
 COPY --chown=app:app data/reference.db ./data/reference.db
+# The frontend, served from the same origin as the API - see the mount at the
+# bottom of src/api.py for why.
+COPY --chown=app:app draft-board/dist/ ./draft-board/dist/
 
 USER app
 

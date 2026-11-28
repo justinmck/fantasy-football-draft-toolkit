@@ -35,7 +35,11 @@ import PlayerDetail from "./components/PlayerDetail";
 import { Badge, Button, Meter, PositionChip, SlotPips } from "./components/primitives";
 import { confidenceBand, fmt, fmtAdp, NO_ADP, pct, positionalRanks, urgencyBand } from "./theme";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+// `??`, not `||`: built with VITE_API_URL="" the app talks to its own
+// origin via relative paths, which is how the single-origin deployment
+// works. `||` would treat that empty string as unset and send a deployed
+// frontend at localhost:8000.
+const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 const POSITIONS = ["ALL", "QB", "RB", "WR", "TE", "K", "DST"];
 const DEFAULT_ROSTER_NEED = { QB: 1, RB: 2, WR: 2, TE: 1, FLEX: 1, K: 1, DST: 1 };
 const RECOMMEND_TOPN = 300; // effectively "all remaining candidates", so search/filter has the full pool
@@ -1889,10 +1893,15 @@ export default function DraftBoard() {
   const [botSeen, setBotSeen] = useState(false);
   // Read once: this decides which app you are in, so it must not change
   // under a re-render.
-  const [askOnly] = useState(
-    () => new URLSearchParams(window.location.search).has("ask")
-          || window.location.hash === "#ask",
-  );
+  // McFL-Bot is the front door; the draft board is the specialist tool behind
+  // it. Almost everyone arriving at this domain wants to ask a question, and
+  // landing them on an ESPN cookie prompt is how a league tool goes unused.
+  // `?board` opens the full app. `?ask` is still honoured so links shared
+  // before this flip keep working.
+  const [askOnly] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !(params.has("board") || params.has("draft"));
+  });
   // Live ESPN state. `connected` gates whether pick numbers come from the
   // league or from local snake math.
   const [sync, setSync] = useState({ connected: false, status: null, ageSeconds: null,

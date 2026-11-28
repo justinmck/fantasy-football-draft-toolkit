@@ -32,6 +32,8 @@ notebooks/utils.py
 tests/
 docs/
 draft-board/
+# ...except the built bundle, which the API serves from the same origin.
+!draft-board/dist/
 figures/
 
 # --- build and tooling noise ---
