@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ArrowUp, Check, ClipboardList, Copy, Link2, Loader2 } from "lucide-react";
 
-import ArchiveViews from "./ArchiveViews";
+import ArchiveViews, { VIEWS } from "./ArchiveViews";
 
 /**
  * McFL-Bot: ask the league database a question in English.
@@ -217,6 +217,10 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
   const [copiedText, setCopiedText] = useState(false);
   const [showSql, setShowSql] = useState(false);
   const [stats, setStats] = useState(null);
+  // "ask" is its own page rather than a card stacked above the tables: the
+  // two are different jobs, and the bot reads as an afterthought under a
+  // leaderboard.
+  const [view, setView] = useState("ask");
 
   // Free: plain SQL on the server, no model call, so it loads with the page
   // rather than waiting for anyone to ask something.
@@ -322,6 +326,25 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
         </div>
       </div>
 
+      <nav className="border-b border-line">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-1
+          px-5 py-3">
+          <button onClick={() => setView("ask")}
+                  className={`text-[13px] transition-colors ${
+                    view === "ask" ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
+            Ask McFL-Bot
+          </button>
+          <span className="h-3.5 w-px bg-line" />
+          {Object.entries(VIEWS).map(([id, v]) => (
+            <button key={id} onClick={() => setView(id)}
+                    className={`text-[13px] transition-colors ${
+                      view === id ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
+              {v.nav}
+            </button>
+          ))}
+        </div>
+      </nav>
+
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-9">
           <div>
@@ -343,6 +366,7 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
       </header>
 
       <main className="mx-auto max-w-4xl px-5 py-11">
+        {view === "ask" && (<>
         <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
           The McFL reference desk
         </p>
@@ -508,7 +532,11 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
             )}
           </article>
         )}
-        <ArchiveViews stats={stats} apiUrl={apiUrl} />
+        </>)}
+
+        {view !== "ask" && (
+          <ArchiveViews stats={stats} apiUrl={apiUrl} view={view} />
+        )}
       </main>
 
       <footer className="mt-16 border-t border-line">

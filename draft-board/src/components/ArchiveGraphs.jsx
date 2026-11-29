@@ -83,7 +83,7 @@ function BarRows({ rows, format, max, zeroNote }) {
   return (
     <div className="divide-y divide-line/40">
       {(shown.length ? shown : rows).map((r) => (
-        <div key={r.label}
+        <div key={r.label} title={r.title || ""}
              className="grid items-center gap-3 py-1.5"
              style={{ gridTemplateColumns: "minmax(8rem,14rem) minmax(0,1fr) 3.5rem" }}>
           <span className="truncate text-[12.5px] text-ink" title={r.label}>{r.label}</span>
@@ -117,6 +117,18 @@ export default function ArchiveGraphs({ stats, franchises, years }) {
 
   const inYears = (y) => !years?.length || years.includes(y);
   const luck = (stats.luck || []).filter((r) => inYears(r.year));
+  // ESPN's draft-day projected finish, published from 2021 only.
+  const projected = (stats.standings || [])
+    .filter((r) => inYears(r.year) && r.beat_projection != null);
+  const overachievers = [...projected].sort((a, b) => b.beat_projection - a.beat_projection)
+    .slice(0, 8)
+    .map((r) => ({ label: `${r.franchise} ${r.year}`, value: r.beat_projection,
+                   title: `projected ${r.projected}, finished ${r.final_standing}` }));
+  const underachievers = [...projected].sort((a, b) => a.beat_projection - b.beat_projection)
+    .slice(0, 8)
+    .map((r) => ({ label: `${r.franchise} ${r.year}`, value: -r.beat_projection,
+                   title: `projected ${r.projected}, finished ${r.final_standing}` }));
+
   const luckiest = luck.slice(0, 8).map((r) => ({
     label: `${r.franchise} ${r.year}`, value: r.diff,
   }));
@@ -197,6 +209,29 @@ export default function ArchiveGraphs({ stats, franchises, years }) {
                    zeroNote="No seasons in range." />
         </Panel>
       </div>
+
+      {projected.length > 0 && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Panel
+            title="Beat the projection"
+            blurb="Places finished above where ESPN projected them on draft day. Projections
+                   only exist from 2021, so this covers the recent seasons only."
+          >
+            <BarRows rows={overachievers} format={(v) => `+${v}`}
+                     max={Math.max(...projected.map((r) => Math.abs(r.beat_projection)), 1)}
+                     zeroNote="No projections in range." />
+          </Panel>
+          <Panel
+            title="Fell short of it"
+            blurb="The same number the other way. The record is a team projected first and
+                   finishing last."
+          >
+            <BarRows rows={underachievers} format={(v) => `-${v}`}
+                     max={Math.max(...projected.map((r) => Math.abs(r.beat_projection)), 1)}
+                     zeroNote="No projections in range." />
+          </Panel>
+        </div>
+      )}
 
       <Panel
         title="Last-place finishes"

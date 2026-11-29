@@ -199,7 +199,7 @@ function SortableTable({ columns, rows, sort, onSort }) {
   );
 }
 
-const VIEWS = {
+export const VIEWS = {
   records: {
     nav: "All-time records",
     title: "All-time franchise records",
@@ -237,13 +237,14 @@ const VIEWS = {
   },
 };
 
-export default function ArchiveViews({ stats, apiUrl }) {
-  const [view, setView] = useState("records");
+export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
   const [years, setYears] = useState([]);          // empty = every season
   const [franchise, setFranchise] = useState("all");
-  const [sort, setSort] = useState(VIEWS.records.sort);
+  const [sort, setSort] = useState(VIEWS[view].sort);
 
-  const pickView = (id) => { setView(id); setSort(VIEWS[id].sort); };
+  // Each view has its own natural ordering, so switching resets to it rather
+  // than carrying over a column the new table may not even have.
+  useEffect(() => { setSort(VIEWS[view].sort); }, [view]);
   const onSort = (key) =>
     setSort((s) => (s.key === key
       ? { key, dir: s.dir === "desc" ? "asc" : "desc" }
@@ -391,18 +392,8 @@ export default function ArchiveViews({ stats, apiUrl }) {
     : [...years].sort((a, b) => a - b).join(", ");
 
   return (
-    <section className="mt-14">
-      <nav className="flex flex-wrap gap-x-6 gap-y-1 border-y border-line py-2.5">
-        {Object.entries(VIEWS).map(([id, v]) => (
-          <button key={id} onClick={() => pickView(id)}
-                  className={`text-[13px] transition-colors ${
-                    view === id ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
-            {v.nav}
-          </button>
-        ))}
-      </nav>
-
-      <p className="mt-8 text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
+    <section>
+      <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
         Explore the archive
       </p>
       <h2 className="mt-2 font-serif text-[30px] leading-tight text-ink">{VIEWS[view].title}</h2>

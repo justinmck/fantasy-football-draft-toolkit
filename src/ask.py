@@ -629,6 +629,7 @@ def archive_stats(db: Path | None = None) -> dict:
                    t.division_id,
                    t.wins, t.losses, t.ties,
                    t.points_for, t.points_against, t.final_standing,
+                   t.draft_projected_rank,
                    s.teams AS league_size
             FROM teams t JOIN sized s ON s.year = t.year
             WHERE t.league_id = ? AND (t.wins + t.losses + t.ties) > 0
@@ -647,6 +648,14 @@ def archive_stats(db: Path | None = None) -> dict:
             r["owner_key"] = manager or r["owner_id"] or f"team:{r['team_id']}"
             r["name"] = display_team(r["name"])
             r["division"] = DIVISION_NAMES.get(r.get("division_id"))
+            # ESPN's draft-day projected finish. Only published from 2021, so
+            # it is nullable and every consumer has to cope with that rather
+            # than quietly treating eleven missing seasons as zeros.
+            proj = r.get("draft_projected_rank")
+            r["projected"] = int(proj) if proj else None
+            r["beat_projection"] = (
+                r["projected"] - r["final_standing"]
+                if r["projected"] and r["final_standing"] else None)
 
         # The label is the person. Where the commissioner has not named one,
         # fall back to the most recent team name that account used.
