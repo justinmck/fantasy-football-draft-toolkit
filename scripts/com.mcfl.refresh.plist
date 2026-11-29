@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Weekly refresh, Tuesday 06:00 local.
+
+  Tuesday because the fantasy week does not close until Monday Night Football
+  finishes; a Monday-morning pull would record every week one game short.
+
+  RunAtLoad is off deliberately - loading this agent should not start a pull.
+  StartCalendarInterval runs a missed job the next time the machine is awake,
+  which is the behaviour wanted here: a laptop that was shut on Tuesday still
+  refreshes on Wednesday rather than skipping the week.
+
+  Install:
+    cp scripts/com.mcfl.refresh.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.mcfl.refresh.plist
+  Run it now:
+    launchctl kickstart -p gui/$(id -u)/com.mcfl.refresh
+  Remove:
+    launchctl bootout gui/$(id -u)/com.mcfl.refresh
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.mcfl.refresh</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/justinmckendry/5q_draft_tool/scripts/refresh.sh</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/justinmckendry/5q_draft_tool</string>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key><integer>2</integer>
+    <key>Hour</key><integer>6</integer>
+    <key>Minute</key><integer>0</integer>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <false/>
+
+  <!-- launchd gives an agent a bare PATH; flyctl and the venv both need
+       finding, and a refresh that fails silently every week is worse than no
+       refresh at all - which is what the log is for. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/Users/justinmckendry/5q_draft_tool/data/refresh.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/justinmckendry/5q_draft_tool/data/refresh.log</string>
+</dict>
+</plist>

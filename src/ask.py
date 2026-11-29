@@ -297,6 +297,29 @@ from 2021 only - it is NULL before that, so filter rather than treating the
 missing years as zeros. Compare it to `final_standing` for who beat or missed
 expectations; lower is better in both.
 
+## Individual players, week by week
+
+`player_weeks` is one row per player per week: `points` under that season's
+scoring, `projected_points`, and `position`. It covers the whole player pool,
+not just players somebody owned, so it is the right table for "how many points
+did X score in week N" and for single-game records.
+
+`roster_weeks` is the companion, and answers a different question: who *owned*
+a player that week and whether they `started` him (`started = 1`). Join the
+two on `(year, week, player_id)` to ask whether a big week actually helped
+anyone, or whether it happened on a bench.
+
+Three floors, and they are not the same year:
+- `player_weeks` starts in **2018**. ESPN keeps a player list for 2009-2017 but
+  no weekly splits behind it; those seasons are gone, not missing.
+- `roster_weeks` starts in **2020**, so from 2018 to 2019 you can say what a
+  player scored but not whose team he was on. Say that plainly rather than
+  guessing from the draft.
+- `drafts` reaches back to 2009 throughout.
+
+Say which floor you hit when a question falls below one. Do not answer a
+week-level question with a season total unless you label it as one.
+
 ## Traps that produce confident wrong answers
 
 - **The regular season is not a fixed length.** 14 weeks in most years, 15 in

@@ -119,6 +119,46 @@ the app is running.
 
 ---
 
+## Keeping the archive current
+
+`scripts/refresh.sh` is the whole routine: pull the season in progress, pull
+its weekly rosters and player scoring, then ship the database to the volume
+and restart.
+
+```
+scripts/refresh.sh              # current season, pull and ship
+scripts/refresh.sh --since 2018 # rebuild more of the archive
+scripts/refresh.sh --no-ship    # local only
+```
+
+Weekly, on Tuesday morning, via `scripts/com.mcfl.refresh.plist`:
+
+```
+cp scripts/com.mcfl.refresh.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.mcfl.refresh.plist
+```
+
+Tuesday because the fantasy week is not over until Monday night. The log is
+`data/refresh.log`.
+
+**It runs on the laptop, not in CI.** SWID and `espn_s2` are bearer tokens for
+a whole ESPN account, and the alternative is copying them into a hosted secret
+store to save a machine being awake once a week. The agent runs a missed job
+when the machine next wakes, so a shut lid costs a day, not a week.
+
+Two things the script does that are easy to leave out by hand:
+
+- **`VACUUM INTO`, not `cp`.** It snapshots a database that is in use and drops
+  the free pages a season of delete-then-insert leaves behind.
+- **`chown` before the move.** sftp connects as root and the app runs as uid
+  10001. The bot reads the archive read-only but writes `bot_answers`, which
+  backs every permalink, so a root-owned file means the first question after a
+  refresh fails with "attempt to write a readonly database" — after the answer
+  has already been paid for.
+
+The derived tables (`team_managers`, `team_luck`) are rebuilt on boot by
+`src/ask.py`, so shipping the file and restarting is the whole update.
+
 ## Before you invite anyone
 
 - **`APP_ENV=prod`** — it turns three warnings into refusals: generated dev

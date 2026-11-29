@@ -199,7 +199,7 @@ function toPlainText({ question, answer, url }) {
 // that turned out to be interesting while building it.
 const SUGGESTIONS = [
   "Has anyone ever started 0-6?",
-  "What are the worst full seasons?",
+  "How bad is Husky Express?",
   "Who has the most last-place finishes?",
 ];
 
@@ -316,34 +316,14 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
 
   return (
     <div className="min-h-screen bg-surface">
-      {/* Masthead rule */}
-      <div className="border-b border-line bg-surface-sunken">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-5 py-2.5
-          text-[10.5px] uppercase tracking-[0.13em] text-ink-faint">
-          <span>McFL · Fantasy Football League</span>
-          <span className="hidden sm:inline">The Historical Archive · 2009–2026</span>
-        </div>
-      </div>
+      {/* The banner first, then one ribbon under it.
 
-      <nav className="border-b border-line">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-1
-          px-5 py-3">
-          <button onClick={() => setView("ask")}
-                  className={`text-[13px] transition-colors ${
-                    view === "ask" ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
-            Ask McFL-Bot
-          </button>
-          <span className="h-3.5 w-px bg-line" />
-          {Object.entries(VIEWS).map(([id, v]) => (
-            <button key={id} onClick={() => setView(id)}
-                    className={`text-[13px] transition-colors ${
-                      view === id ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
-              {v.nav}
-            </button>
-          ))}
-        </div>
-      </nav>
-
+          The order matters more than it looks: the name has to arrive before
+          the navigation, or the first thing a visitor reads is a list of
+          sections belonging to a site they cannot yet name. The eyebrow line
+          that used to sit on top said "McFL · Fantasy Football League" directly
+          above a masthead reading McFL Stats, so it has been folded into the
+          ribbon and only its useful half - the span of the archive - kept. */}
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-9">
           <div className="flex items-center gap-4">
@@ -369,6 +349,32 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
           </div>
         </div>
       </header>
+
+      <nav className="border-b border-line bg-surface-sunken">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-1
+          px-5 py-3">
+          <button onClick={() => setView("ask")}
+                  className={`text-[13px] transition-colors ${
+                    view === "ask" ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
+            Ask McFL-Bot
+          </button>
+          <span className="h-3.5 w-px bg-line" />
+          {Object.entries(VIEWS).map(([id, v]) => (
+            <button key={id} onClick={() => setView(id)}
+                    className={`text-[13px] transition-colors ${
+                      view === id ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
+              {v.nav}
+            </button>
+          ))}
+          {/* lg, not sm: six nav items plus this line overflow a 4xl container
+              below about 1024px, and a flex-wrap drops it onto a second row
+              where it reads as an orphan rather than as the end of the rule. */}
+          <span className="ml-auto hidden text-[10.5px] uppercase tracking-[0.13em]
+            text-ink-faint lg:inline">
+            The Historical Archive · 2009–2026
+          </span>
+        </div>
+      </nav>
 
       <main className="mx-auto max-w-4xl px-5 py-11">
         {view === "ask" && (<>

@@ -411,3 +411,80 @@ def pull_roster_week(creds: EspnCredentials, league_id: str, year: int,
     payload = _get(creds, league_id, year, "mBoxscore",
                    params={"scoringPeriodId": week})
     return _roster_week_frame(payload, league_id, year, week)
+
+
+# The earliest season for which ESPN still serves per-week player scoring.
+#
+# Measured, not guessed: asking `kona_player_info` for week 8 of each season
+# returns ~1,100 players with a week stat from 2018 on, and ~150 players with
+# none at all for 2009-2017. The old seasons keep a player *list* - who was
+# drafted, who finished where - but the weekly splits behind it are gone, and
+# no other view brings them back (see `pull_player_week` for the ones tried).
+PLAYER_WEEK_FROM_SEASON = 2018
+
+# statSplitTypeId 1 is a single scoring period, as opposed to 0 (the season
+# total). Both arrive in the same `stats` list, and taking the first match on
+# scoringPeriodId alone will happily hand back a season total for week 1.
+WEEK_SPLIT = 1
+
+
+def _player_week_frame(payload: dict, league_id: str, year: int,
+                       week: int) -> pd.DataFrame:
+    """What every player in the pool scored in one week, league scoring applied.
+
+    `roster_weeks` answers this only for players somebody owned, and only from
+    2020. This is the whole player universe - which is what a question like
+    "how many points did Kamara score in week 15" actually means, since the
+    asker rarely knows or cares whose bench he was sitting on.
+    """
+    rows = []
+    for item in payload.get("players") or []:
+        player = item.get("player") or {}
+        stats = player.get("stats") or []
+
+        def pick(source: int):
+            return next((s for s in stats
+                         if s.get("scoringPeriodId") == week
+                         and s.get("statSourceId") == source
+                         and s.get("statSplitTypeId") == WEEK_SPLIT), None)
+
+        actual = pick(ACTUAL)
+        # No actual stat means the player was not in the league's universe that
+        # week - a rookie a year early, a retirement. A genuine zero still
+        # arrives as a stat block with appliedTotal 0.0, and is kept: "he
+        # scored nothing" is an answer.
+        if actual is None:
+            continue
+        projected = pick(PROJECTED)
+        rows.append({
+            "league_id": str(league_id), "year": year, "week": week,
+            "player_id": item.get("id") or player.get("id"),
+            "player_name": player.get("fullName"),
+            "eligible_slots": player.get("eligibleSlots"),
+            "points": actual.get("appliedTotal"),
+            "projected_points": (projected or {}).get("appliedTotal"),
+        })
+
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df["position"] = (df["eligible_slots"].map(position_from_eligible_slots)
+                      .map(normalize_position))
+    return df.drop(columns=["eligible_slots"])
+
+
+def pull_player_week(creds: EspnCredentials, league_id: str, year: int,
+                     week: int) -> pd.DataFrame:
+    """One week of player scoring, for every player ESPN will list.
+
+    `kona_player_info` with a `scoringPeriodId` is the only view that serves
+    this for a migrated season. The obvious alternatives were tried and do not:
+    `mBoxscore` returns an empty `rosterForCurrentScoringPeriod` before 2020,
+    and `mRoster` returns one static end-of-season roster for every week of
+    the year, so reading ownership out of it would be fiction. Per-week
+    *scoring* survives the migration; per-week *ownership* does not.
+    """
+    payload = _get(creds, league_id, year, "kona_player_info",
+                   headers={"x-fantasy-filter": json.dumps(PLAYER_FILTER)},
+                   params={"scoringPeriodId": week})
+    return _player_week_frame(payload, league_id, year, week)
