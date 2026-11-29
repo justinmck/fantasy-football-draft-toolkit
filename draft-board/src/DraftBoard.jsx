@@ -2301,7 +2301,12 @@ export default function DraftBoard() {
   // and check rankings, and "You're up" in the tab strip is the difference
   // between making a pick and being autodrafted.
   useEffect(() => {
-    const base = "Justin's Draft Assistant";
+    // Two apps share this component. `askOnly` is the public archive at
+    // mcflstats.com, which is not anybody's draft assistant and should not
+    // name itself after one in the tab strip - that title was being written
+    // over index.html's on every mount, so the league saw it on a page that
+    // never mentions a draft.
+    const base = askOnly ? "McFL Stats" : "Justin's Draft Assistant";
     const league = sync.league?.name;
     if (!sync.connected || !league) {
       document.title = base;
@@ -2317,7 +2322,7 @@ export default function DraftBoard() {
           : `Pick ${currentPick}`;
     document.title = `${where} · ${league}`;
     return () => { document.title = base; };
-  }, [sync.connected, sync.league?.name, isMyTurn, pickCtx?.picksUntilMyTurn, currentPick]);
+  }, [askOnly, sync.connected, sync.league?.name, isMyTurn, pickCtx?.picksUntilMyTurn, currentPick]);
 
   // Reopening the app lands on the last league's board rather than the picker.
   // Runs once, only with a league to restore, and gives up quietly to the
