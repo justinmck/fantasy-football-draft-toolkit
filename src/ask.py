@@ -173,6 +173,42 @@ def ensure_team_managers(engine) -> int:
     return written
 
 
+def ensure_team_luck(engine) -> int:
+    """Materialise expected wins so SQL can see them.
+
+    Same reason as `team_managers`: McFL-Bot writes its own queries and cannot
+    call a Python function, so anything computed only in `archive_stats` is
+    invisible to it. Expected wins is the single most useful derived number in
+    the archive - it is the record a team's scoring deserved, with the
+    schedule taken out - and without this the bot would answer "who was
+    unlucky" by guessing from wins and points.
+
+    Derived, so rebuilt on every boot rather than migrated.
+    """
+    from sqlalchemy import text as _text
+
+    stats = archive_stats()
+    rows = stats.get("luck") or []
+    with engine.begin() as conn:
+        conn.execute(_text("""
+            CREATE TABLE IF NOT EXISTS team_luck (
+                league_id TEXT, year INTEGER, team_id INTEGER, manager TEXT,
+                actual_wins REAL, expected_wins REAL, luck REAL, games INTEGER,
+                PRIMARY KEY (league_id, year, team_id)
+            )"""))
+        conn.execute(_text("DELETE FROM team_luck WHERE league_id = :l"),
+                     {"l": MCFL_LEAGUE_ID})
+        for r in rows:
+            conn.execute(_text(
+                "INSERT INTO team_luck (league_id, year, team_id, manager, "
+                "actual_wins, expected_wins, luck, games) "
+                "VALUES (:l, :y, :t, :m, :a, :e, :d, :g)"),
+                {"l": MCFL_LEAGUE_ID, "y": r["year"], "t": r["team_id"],
+                 "m": r["franchise"], "a": r["actual"], "e": r["expected"],
+                 "d": r["diff"], "g": r["games"]})
+    return len(rows)
+
+
 def manager_of(owner_name, team_name) -> str | None:
     return NICKNAMES.get((_norm(owner_name), _norm(team_name)))
 
@@ -245,6 +281,21 @@ Quinn), one person can hold several accounts, and a single manager has used
 as many as six team names. `teams.owner_name` also holds people's full legal
 names - use `team_managers.manager`, which is what they are called, and never
 print an `owner_name` in an answer.
+
+## Luck, and what a team deserved
+
+`team_luck` holds one row per team-season: `actual_wins`, `expected_wins` and
+`luck` (actual minus expected). Expected wins asks, each week, what fraction
+of the league that team outscored - so it keeps the scoring and throws away
+the schedule. Use it for anything about luck, underachieving, or a record
+that flattered or cheated a team. Across the archive it correlates with
+actual wins at r = 0.81, so roughly a third of a season's record is who you
+happened to play.
+
+`teams.draft_projected_rank` is ESPN's draft-day projected finish, published
+from 2021 only - it is NULL before that, so filter rather than treating the
+missing years as zeros. Compare it to `final_standing` for who beat or missed
+expectations; lower is better in both.
 
 ## Traps that produce confident wrong answers
 

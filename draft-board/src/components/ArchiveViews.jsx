@@ -200,6 +200,14 @@ function SortableTable({ columns, rows, sort, onSort }) {
 }
 
 export const VIEWS = {
+  current: {
+    nav: "Current season",
+    title: "This season, so far",
+    blurb: "Where everyone stands, and whether the standings are telling the truth. " +
+           "Expected wins asks, each week, what fraction of the league a team outscored " +
+           "- so it keeps the scoring and throws away the schedule.",
+    sort: { key: "expected", dir: "desc" },
+  },
   records: {
     nav: "All-time records",
     title: "All-time franchise records",
@@ -302,6 +310,23 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       }));
   }, [stats, franchise, latestName]);
 
+  // The live season, joined to its luck row. Sorted by what the scoring
+  // deserved rather than by the standings, so the gap is the story.
+  const currentRows = useMemo(() => {
+    const all = stats?.standings || [];
+    if (!all.length) return [];
+    const year = Math.max(...all.map((r) => r.year));
+    const luckBy = Object.fromEntries(
+      (stats.luck || []).filter((l) => l.year === year)
+        .map((l) => [l.team_id, l]));
+    return all.filter((r) => r.year === year).map((r) => {
+      const l = luckBy[r.team_id] || {};
+      return { ...r, _key: r.team_id, _year: year,
+               actual: l.actual ?? null, expected: l.expected ?? null,
+               luck: l.diff ?? null };
+    });
+  }, [stats]);
+
   const seasonRows = useMemo(() => (stats?.standings || [])
     .filter((r) => inYears(r.year)
                 && (franchise === "all" || (r.franchise || r.name) === franchise))
@@ -326,6 +351,25 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
   const maxAvg = Math.max(...scoringRows.map((s) => s.avg_score || 0), 1);
 
   const COLUMNS = {
+    current: [
+      { key: "final_standing", label: "Pos", right: true, strong: true },
+      { key: "franchise", label: "Manager", strong: true },
+      { key: "division", label: "Div", render: (r) => r.division || "—" },
+      { key: "wins", label: "Record", right: true, render: record,
+        sortValue: (r) => r.win_pct },
+      { key: "points_for", label: "Points for", right: true,
+        render: (r) => fmtNum(r.points_for) },
+      { key: "expected", label: "Expected wins", right: true, strong: true,
+        render: (r) => (r.expected == null ? "—" : r.expected.toFixed(1)) },
+      { key: "luck", label: "Luck", right: true,
+        render: (r) => (r.luck == null ? "—" : (
+          <span className={r.luck > 0.5 ? "text-good" : r.luck < -0.5 ? "text-bad" : ""}>
+            {r.luck > 0 ? "+" : ""}{r.luck.toFixed(1)}
+          </span>
+        )) },
+      { key: "projected", label: "Projected", right: true,
+        render: (r) => r.projected ?? "—" },
+    ],
     records: [
       { key: "name", label: "Manager", strong: true },
       { key: "seasons", label: "Seasons", right: true },
@@ -386,7 +430,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
   };
 
   const rows = { records: recordRows, seasons: seasonRows, scoring: scoringRows,
-                 graphs: recordRows, draft: [] }[view];
+                 graphs: recordRows, draft: [], current: currentRows }[view];
   const windowLabel = years.length === 0
     ? `${allYears[allYears.length - 1]}–${allYears[0]}`
     : [...years].sort((a, b) => a - b).join(", ");
@@ -401,8 +445,9 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         {VIEWS[view].blurb}
       </p>
 
+      {view !== "current" && (
       <div className="mt-5 flex flex-wrap items-end gap-4 border border-line bg-surface-panel p-4">
-        {view !== "records" && (
+        {view !== "records" && view !== "current" && (
           <Dropdown
             label="Seasons"
             options={allYears}
@@ -411,7 +456,8 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             allLabel="All seasons"
           />
         )}
-        {view !== "scoring" && view !== "graphs" && view !== "draft" && (
+        {view !== "scoring" && view !== "graphs" && view !== "draft"
+          && view !== "current" && (
           // Single-select, same control: a native <select> renders its popup in
           // the OS's own styling, which on macOS is a white menu dropped on top
           // of a dark page.
@@ -437,6 +483,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
           )}
         </span>
       </div>
+      )}
 
       <div className="mt-4">
         {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
@@ -446,7 +493,10 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       </div>
 
       <p className="mt-3 text-[11.5px] text-ink-faint">
-        {view === "draft"
+        {view === "current"
+          ? "Luck is actual wins minus expected. A positive number means the standings " +
+            "flatter them; a negative one means their scoring deserved better."
+          : view === "draft"
           ? "Computed from every drafted pick on record. Hover a dot for the player."
           : <>{view !== "graphs" && "Click a column heading to sort. "}
               Regular season only — playoff weeks are excluded.</>}

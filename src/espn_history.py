@@ -75,7 +75,7 @@ def _fetch(creds: EspnCredentials, url: str, params: dict,
 
 
 def _get(creds: EspnCredentials, league_id: str, year: int, view: str | list[str],
-         headers: dict | None = None) -> dict:
+         headers: dict | None = None, params: dict | None = None) -> dict:
     """One view of one season, from whichever endpoint still serves it.
 
     ESPN keeps a league's recent seasons under `/seasons/{year}/...` and moves
@@ -96,11 +96,12 @@ def _get(creds: EspnCredentials, league_id: str, year: int, view: str | list[str
     A league with nothing that year still costs two cheap requests; every
     season the modern path serves costs one.
     """
+    query = {"view": view, **(params or {})}
     resp = _fetch(creds, f"{BASE}/seasons/{year}/segments/0/leagues/{league_id}",
-                  {"view": view}, headers)
+                  query, headers)
     if resp.status_code in (401, 403, 404):
         resp = _fetch(creds, f"{BASE}/leagueHistory/{league_id}",
-                      {"view": view, "seasonId": year}, headers)
+                      {**query, "seasonId": year}, headers)
         if resp.status_code in (401, 403):
             raise EspnAuthError(AUTH_MESSAGE)
     if resp.status_code == 404:
@@ -358,3 +359,55 @@ def store_season(engine, league_id: str, year: int, frames: dict) -> dict:
         df.to_sql(table, engine, if_exists="append", index=False)
         written[table] = len(df)
     return written
+
+
+# Lineup slots that are not a starting spot. Everything else is a started
+# player, which is what separates "had a good week" from "was good enough to
+# be trusted with a good week".
+BENCH_SLOTS = {20, 21}
+
+
+def _roster_week_frame(payload: dict, league_id: str, year: int, week: int) -> pd.DataFrame:
+    """Every rostered player for one week, with that week's points.
+
+    The one thing season totals cannot tell you: *who owned a player when he
+    scored*. Without it a waiver pickup in week 9 is indistinguishable from a
+    draft pick, and a points total says nothing about whether anyone had the
+    sense to start him.
+
+    One request per week per season - about 290 for the whole archive, which
+    is why this is a separate pull rather than part of `pull_season`.
+    """
+    rows = []
+    for matchup in payload.get("schedule") or []:
+        if matchup.get("matchupPeriodId") != week:
+            continue
+        for side in ("home", "away"):
+            team = matchup.get(side) or {}
+            team_id = team.get("teamId")
+            roster = team.get("rosterForCurrentScoringPeriod") or {}
+            for entry in roster.get("entries") or []:
+                player = (entry.get("playerPoolEntry") or {}).get("player") or {}
+                scored = next(
+                    (s for s in (player.get("stats") or [])
+                     if s.get("scoringPeriodId") == week and s.get("statSourceId") == ACTUAL),
+                    None)
+                slot = entry.get("lineupSlotId")
+                rows.append({
+                    "league_id": str(league_id), "year": year, "week": week,
+                    "team_id": team_id,
+                    "player_id": entry.get("playerId") or player.get("id"),
+                    "player_name": player.get("fullName"),
+                    "lineup_slot": slot,
+                    "started": int(slot not in BENCH_SLOTS) if slot is not None else None,
+                    "points": (scored or {}).get("appliedTotal"),
+                })
+    return pd.DataFrame(rows)
+
+
+def pull_roster_week(creds: EspnCredentials, league_id: str, year: int,
+                     week: int) -> pd.DataFrame:
+    """One week of rosters. `mBoxscore` only returns them with a period set."""
+    payload = _get(creds, league_id, year, "mBoxscore",
+                   params={"scoringPeriodId": week})
+    return _roster_week_frame(payload, league_id, year, week)
