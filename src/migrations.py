@@ -177,7 +177,7 @@ def fitted_leagues(engine) -> list[str]:
 
 
 def add_team_owner(engine) -> dict:
-    """Add `owner_id` / `owner_name` to `teams`.
+    """Add `owner_id`, `owner_name` and `division_id` to `teams`.
 
     Franchise identity in this archive is the manager, not the team id and not
     the name - see `_teams_frame` in src/espn_history.py for why. The columns
@@ -189,7 +189,7 @@ def add_team_owner(engine) -> dict:
         if not _table_exists(conn, "teams"):
             return {"added": added}
         cols = _columns(conn, "teams")
-        for col in ("owner_id", "owner_name"):
+        for col in ("owner_id", "owner_name", "division_id"):
             if col not in cols:
                 conn.execute(text(f"ALTER TABLE teams ADD COLUMN {col} TEXT"))
                 added.append(col)

@@ -426,8 +426,8 @@ export default function DraftAnalysis({ apiUrl, years }) {
         </Panel>
 
         <Panel title="Who drafts best"
-               blurb="Average value per pick, by franchise. Twenty-five-pick minimum, grouped
-                      by manager."
+               blurb="Average value per pick, by manager. Twenty-five-pick minimum, across
+                      every team name they have run."
                footnote="Average rather than total, so a manager with more seasons isn't
                          rewarded for volume alone.">
           <Bars rows={byFranchise} format={fmt1} note="Not enough picks in range." />

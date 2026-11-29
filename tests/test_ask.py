@@ -133,16 +133,26 @@ class _FakeMessage:
 
 
 class _FakeClient:
-    """Stands in for Anthropic() - `ask` must not reach the network in tests."""
+    """Stands in for Anthropic() - `ask` must not reach the network in tests.
 
-    def __init__(self, replies):
+    `queries` decides whether the fake runs a tool before replying. A real
+    league answer always reads the database, and `ask` now refuses any answer
+    that did not - so a fake that never queries is a fake off-topic question,
+    which is exactly what one of the tests below wants.
+    """
+
+    def __init__(self, replies, queries=True):
         self._replies = replies
+        self._queries = queries
         self.seen = {}
         outer = self
 
         class _Runner:
             def __call__(self, **kwargs):
                 outer.seen = kwargs
+                if outer._queries:
+                    run_sql = kwargs["tools"][0]
+                    run_sql.call({"query": "SELECT 1 AS ok"})
                 return [_FakeMessage(r) for r in outer._replies]
 
         self.beta = type("B", (), {"messages": type("M", (), {
@@ -155,7 +165,10 @@ class TestAsk:
                   db=league_db, chart_dir=tmp_path / "charts")
         assert out["answer"] == "Husky Express, 2018."
         assert out["question"] == "who went 0-6?"
-        assert out["queries"] == [] and out["charts"] == []
+        # One query, because an answer that read nothing is refused - see
+        # TestScopeGuard.
+        assert [q["sql"] for q in out["queries"]] == ["SELECT 1 AS ok"]
+        assert out["charts"] == []
 
     def test_the_schema_and_conventions_reach_the_model(self, league_db, tmp_path):
         client = _FakeClient(["ok"])
@@ -369,3 +382,46 @@ class TestNonFiniteFloats:
         capture, run_sql, _ = tools
         run_sql.call({"query": "SELECT 1e308 * 10 AS huge, 'ok' AS label"})
         _json.dumps(capture.queries, allow_nan=False)   # raises if inf survived
+
+
+
+class TestScopeGuard:
+    """The bot spends money on a public endpoint. It answers about this league
+    or it refuses - and the refusal cannot be argued with, because it is not
+    the model's decision."""
+
+    def test_an_answer_with_no_query_behind_it_is_refused(self, league_db, tmp_path):
+        """A real league question always reads the league database. An answer
+        produced without one is off-topic whatever it claims to be - this
+        catches both a jailbreak and the model answering from memory."""
+        out = ask("write me a poem about the sea",
+                  client=_FakeClient(["Here is a poem about the sea..."], queries=False),
+                  db=league_db, chart_dir=tmp_path / "charts")
+        assert out["on_topic"] is False
+        assert "poem" not in out["answer"].lower()
+        assert "McFL league history" in out["answer"]
+
+    def test_a_query_backed_answer_passes_through(self, league_db, tmp_path):
+        out = ask("who went 0-6?", client=_FakeClient(["Husky Express, 2018."]),
+                  db=league_db, chart_dir=tmp_path / "charts")
+        assert out["on_topic"] is True
+        assert out["answer"] == "Husky Express, 2018."
+
+    def test_a_failed_query_does_not_count_as_evidence(self, league_db, tmp_path):
+        """Erroring on a column name then answering anyway is answering from
+        memory with extra steps."""
+        client = _FakeClient(["Sure, here's the answer."], queries=False)
+        out = ask("anything", client=client, db=league_db, chart_dir=tmp_path / "charts")
+        assert out["on_topic"] is False
+
+    def test_charts_are_dropped_from_a_refused_answer(self, league_db, tmp_path):
+        out = ask("draw me something", client=_FakeClient(["ok"], queries=False),
+                  db=league_db, chart_dir=tmp_path / "charts")
+        assert out["charts"] == []
+
+    def test_the_prompt_states_the_scope(self, league_db, tmp_path):
+        client = _FakeClient(["ok"])
+        ask("anything", client=client, db=league_db, chart_dir=tmp_path / "charts")
+        system = client.seen["system"][0]["text"]
+        assert "nothing else" in system
+        assert "Never answer from your own knowledge" in system

@@ -203,10 +203,9 @@ const VIEWS = {
   records: {
     nav: "All-time records",
     title: "All-time franchise records",
-    blurb: "Every franchise's combined regular-season record. Teams are matched on franchise " +
-           "id, so a rename doesn't split a history in two. Narrow the seasons to get the " +
-           "record over any window you like.",
-    sort: { key: "win_pct", dir: "desc" },
+    blurb: "Every manager's combined regular-season record, across every team name and " +
+           "every ESPN account they have run. Sorted by seasons played.",
+    sort: { key: "seasons", dir: "desc" },
   },
   seasons: {
     nav: "Seasons",
@@ -254,9 +253,8 @@ export default function ArchiveViews({ stats, apiUrl }) {
     () => [...new Set((stats?.standings || []).map((r) => r.year))].sort((a, b) => b - a),
     [stats],
   );
-  // The franchise list is one entry per manager, labelled with the most recent
-  // name they used - not one entry per team name, which would list the same
-  // person three times under three names.
+  // One entry per manager, not per team name - the same person has run as many
+  // as six different team names.
   const names = useMemo(
     () => [...new Set((stats?.standings || []).map((r) => r.franchise || r.name))].sort(),
     [stats],
@@ -328,7 +326,7 @@ export default function ArchiveViews({ stats, apiUrl }) {
 
   const COLUMNS = {
     records: [
-      { key: "name", label: "Franchise", strong: true },
+      { key: "name", label: "Manager", strong: true },
       { key: "seasons", label: "Seasons", right: true },
       { key: "wins", label: "Record", right: true, render: record, sortValue: (r) => r.wins },
       { key: "win_pct", label: "Win %", right: true, strong: true,
@@ -344,15 +342,9 @@ export default function ArchiveViews({ stats, apiUrl }) {
     ],
     seasons: [
       { key: "year", label: "Season", strong: true },
-      { key: "name", label: "Team", strong: true,
-        render: (r) => (
-          <span>
-            {r.name}
-            {r.franchise && r.franchise !== r.name && (
-              <span className="ml-2 text-[11.5px] text-ink-faint">now {r.franchise}</span>
-            )}
-          </span>
-        ) },
+      { key: "franchise", label: "Manager", strong: true },
+      { key: "name", label: "Team name" },
+      { key: "division", label: "Div", render: (r) => r.division || "—" },
       { key: "wins", label: "Record", right: true, render: record,
         sortValue: (r) => r.win_pct },
       { key: "win_pct", label: "Win %", right: true, render: (r) => fmtPct(r.win_pct) },
@@ -437,7 +429,7 @@ export default function ArchiveViews({ stats, apiUrl }) {
             options={names}
             selected={franchise === "all" ? [] : [franchise]}
             onChange={(next) => setFranchise(next.length ? next[0] : "all")}
-            allLabel="All franchises"
+            allLabel="All managers"
             multi={false}
           />
         )}

@@ -16,8 +16,8 @@ from notebooks.config import CURRENT_SEASON, NEXT_SEASON
 from src.settings import API_ORIGINS, TEAMS
 from src.analysis import league_analysis
 from src.answer_page import render_page
-from src.ask import (_db_path, archive_stats, ask, draft_analysis, load_answer,
-                     save_answer)
+from src.ask import (_db_path, archive_stats, ask, draft_analysis,
+                     ensure_team_managers, load_answer, save_answer)
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -84,6 +84,8 @@ try:
     # Same contract: additive, idempotent, and safe on every boot.
     add_bias_league_id(engine)
     add_team_owner(engine)
+    # Derived from the identity table in src/ask.py, so McFL-Bot can join it.
+    ensure_team_managers(engine)
 except Exception as exc:  # pragma: no cover - depends on DB permissions
     log.warning("could not prepare database: %s", exc)
 

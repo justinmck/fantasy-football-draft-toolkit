@@ -180,6 +180,10 @@ def _teams_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
         rows.append({
             "owner_id": owner_id,
             "owner_name": members.get(owner_id) or None,
+            # Free: already on the team object. Names live on mSettings, which
+            # is a different view, so the id is stored and resolved at read
+            # time (DIVISION_NAMES in src/ask.py).
+            "division_id": t.get("divisionId"),
             "team_id": t.get("id"),
             "team_name": t.get("name") or f"Team {t.get('id')}",
             "abbrev": t.get("abbrev"),
