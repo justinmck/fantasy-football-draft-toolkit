@@ -17,7 +17,7 @@ import { Bars, Panel, Scatter, fmt1, fmtP, linearFit, pValue } from "./DraftAnal
 
 const idx = (v) => (v == null ? "—" : v.toFixed(2));
 
-export default function SkillAnalysis({ apiUrl }) {
+export default function SkillAnalysis({ apiUrl, years }) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
 
@@ -30,7 +30,12 @@ export default function SkillAnalysis({ apiUrl }) {
     return () => { live = false; };
   }, [apiUrl]);
 
-  const teams = data?.teams || [];
+  // Honours the shared season picker, but it can only ever show the seasons
+  // ESPN keeps weekly rosters for - narrowing past those empties it.
+  const teams = useMemo(() => {
+    const all = data?.teams || [];
+    return years?.length ? all.filter((t) => years.includes(t.year)) : all;
+  }, [data, years]);
 
   const byManager = useMemo(() => {
     const agg = {};
@@ -52,6 +57,14 @@ export default function SkillAnalysis({ apiUrl }) {
 
   if (failed) return <p className="text-[13.5px] text-ink-faint">Skill analysis is unavailable.</p>;
   if (!data) return <p className="text-[13.5px] text-ink-faint">Loading…</p>;
+  if (!teams.length) {
+    return (
+      <p className="text-[13.5px] text-ink-faint">
+        No weekly rosters in the selected seasons — these only exist from{" "}
+        {data.from_season}.
+      </p>
+    );
+  }
   if (!data.available) {
     return (
       <p className="text-[13.5px] text-ink-faint">

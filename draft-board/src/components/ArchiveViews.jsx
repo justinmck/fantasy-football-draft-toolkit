@@ -222,18 +222,13 @@ export const VIEWS = {
     blurb: "Final regular-season standings, one row per team-season.",
     sort: { key: "year", dir: "desc" },
   },
-  graphs: {
-    nav: "Graphs",
-    title: "The archive, drawn",
-    blurb: "The numbers in the tables, as shapes. Season filters apply here too.",
+  league: {
+    nav: "League analysis",
+    title: "League analysis",
+    blurb: "The archive as shapes rather than rows: how scoring moved, who has won and " +
+           "lost most, who the schedule treated well — and underneath, what a record is " +
+           "actually made of.",
     sort: { key: "year", dir: "asc" },
-  },
-  skill: {
-    nav: "Skill",
-    title: "Draft, waivers, and the draw",
-    blurb: "A record is three things stacked: who you drafted, who you added afterwards, " +
-           "and the schedule. Expected wins removes the schedule - this is what is left.",
-    sort: { key: "year", dir: "desc" },
   },
   draft: {
     nav: "Draft analysis",
@@ -429,8 +424,8 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
     ],
   };
 
-  const rows = { records: recordRows, seasons: seasonRows, graphs: recordRows,
-                 draft: [], skill: [], current: currentRows }[view];
+  const rows = { records: recordRows, seasons: seasonRows, league: recordRows,
+                 draft: [], current: currentRows }[view];
   const windowLabel = years.length === 0
     ? `${allYears[allYears.length - 1]}–${allYears[0]}`
     : [...years].sort((a, b) => a - b).join(", ");
@@ -447,7 +442,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
 
       {view !== "current" && (
       <div className="mt-5 flex flex-wrap items-end gap-4 border border-line bg-surface-panel p-4">
-        {view !== "records" && view !== "current" && view !== "skill" && (
+        {view !== "records" && view !== "current" && (
           <Dropdown
             label="Seasons"
             options={allYears}
@@ -456,8 +451,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             allLabel="All seasons"
           />
         )}
-        {view !== "graphs" && view !== "draft"
-          && view !== "current" && view !== "skill" && (
+        {view !== "league" && view !== "draft" && view !== "current" && (
           // Single-select, same control: a native <select> renders its popup in
           // the OS's own styling, which on macOS is a white menu dropped on top
           // of a dark page.
@@ -473,8 +467,8 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         <span className="ml-auto self-end pb-1.5 text-right text-[12px] text-ink-faint">
           {view === "draft"
             ? "live from the database"
-            : view === "graphs"
-            ? `${recordRows.length} franchises`
+            : view === "league"
+            ? `${recordRows.length} managers`
             : `${rows.length} ${rows.length === 1 ? "row" : "rows"}`}
           {/* Only when it says something: next to "All seasons" the full range
               is just the same fact twice. */}
@@ -486,17 +480,37 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       )}
 
       <div className="mt-4">
-        {view === "skill" ? <SkillAnalysis apiUrl={apiUrl} />
-          : view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
-          : view === "graphs"
-            ? <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }} franchises={recordRows} years={years} />
-            : <SortableTable columns={COLUMNS[view]} rows={rows} sort={sort} onSort={onSort} />}
+        {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
+          : view === "league" ? (
+            <div className="grid gap-5">
+              <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }}
+                             franchises={recordRows} years={years} />
+              {/* The decomposition sits under the league-wide shapes because it
+                  explains them: the charts above show what happened, this
+                  shows how much of it anyone chose. */}
+              <div className="mt-4 border-t border-line pt-8">
+                <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
+                  What a record is made of
+                </p>
+                <h3 className="mt-2 font-serif text-[26px] leading-tight text-ink">
+                  Draft, waivers, and the draw
+                </h3>
+                <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-ink-muted">
+                  Expected wins removes the schedule. Weekly rosters say who owned each
+                  player the week he scored. Between them, the rest of a record splits
+                  into what a manager drafted and what they added afterwards.
+                </p>
+                <div className="mt-5">
+                  <SkillAnalysis apiUrl={apiUrl} years={years} />
+                </div>
+              </div>
+            </div>
+          )
+          : <SortableTable columns={COLUMNS[view]} rows={rows} sort={sort} onSort={onSort} />}
       </div>
 
       <p className="mt-3 text-[11.5px] text-ink-faint">
-        {view === "skill"
-          ? "Started points only, indexed to each season's league average."
-          : view === "current"
+        {view === "current"
           ? "Luck is actual wins minus expected. A positive number means the standings " +
             "flatter them; a negative one means their scoring deserved better."
           : view === "draft"
