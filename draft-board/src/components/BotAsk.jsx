@@ -345,17 +345,13 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
         </div>
       </nav>
 
-      {/* The league's own banner artwork, full bleed. Its navy is close enough
-          to the page that the band reads as part of it rather than as a
-          pasted-in rectangle. */}
-      <div className="border-b border-line bg-[#000620]">
-        <img src="/banner.jpg" alt="MCFL Fantasy Football League"
-             className="mx-auto block h-28 w-auto max-w-full object-contain sm:h-36" />
-      </div>
-
       <header className="border-b border-line">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-7">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-9">
           <div className="flex items-center gap-4">
+            {/* The crest beside the wordmark. The full banner was tried here
+                and is too loud for a masthead that already says the name. */}
+            <img src="/logo.png" alt="" aria-hidden="true"
+                 className="h-14 w-auto shrink-0" />
             <div>
             <h1 className="font-serif text-[34px] leading-none tracking-[-0.01em] text-ink">
               McFL Stats
