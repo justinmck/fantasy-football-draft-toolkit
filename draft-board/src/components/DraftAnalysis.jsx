@@ -27,7 +27,7 @@ const POS_COLOR = {
   TE: "#fbbf24", K: "#a78bfa", "D/ST": "#94a3b8", DST: "#94a3b8",
 };
 
-const fmt1 = (v) => (v == null ? "—" : Number(v).toFixed(1));
+export const fmt1 = (v) => (v == null ? "—" : Number(v).toFixed(1));
 
 /**
  * Normal CDF, via Abramowitz & Stegun 7.1.26. Accurate to ~1e-7, which is
@@ -49,17 +49,17 @@ function normalCdf(z) {
  * That is the thing a trend line drawn through a cloud most invites you to get
  * wrong, so the number that answers it is reported beside it.
  */
-function pValue(r, n) {
+export function pValue(r, n) {
   if (!(n > 3) || !Number.isFinite(r) || Math.abs(r) >= 1) return null;
   const z = Math.atanh(r) * Math.sqrt(n - 3);
   return Math.max(0, Math.min(1, 2 * (1 - normalCdf(Math.abs(z)))));
 }
 
-const fmtP = (p) =>
+export const fmtP = (p) =>
   p == null ? "" : p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`;
 
 /** Least-squares fit, for the "is this even a trend?" line. */
-function linearFit(points) {
+export function linearFit(points) {
   const n = points.length;
   if (n < 3) return null;
   const sx = points.reduce((a, p) => a + p.x, 0);
@@ -91,7 +91,7 @@ const tick = (v) => {
        : v.toFixed(2);
 };
 
-function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, tip,
+export function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, tip,
                    invertY = false, yTick = tick, markZeroCross = false, roundMarks }) {
   const [hover, setHover] = useState(null);
   const wrapRef = useRef(null);
@@ -229,7 +229,7 @@ function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colorOf, ti
 }
 
 /** Ranked horizontal bars, hoverable. */
-function Bars({ rows, format, note }) {
+export function Bars({ rows, format, note }) {
   if (!rows.length) return <p className="py-6 text-[13px] text-ink-faint">{note}</p>;
   const max = Math.max(...rows.map((r) => Math.abs(r.value)), 1);
   const diverging = rows.some((r) => r.value < 0);
@@ -260,7 +260,7 @@ function Bars({ rows, format, note }) {
   );
 }
 
-const Panel = ({ title, blurb, children, footnote }) => (
+export const Panel = ({ title, blurb, children, footnote }) => (
   <section className="border border-line bg-surface-panel p-5">
     <h3 className="font-serif text-[18px] text-ink">{title}</h3>
     <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-muted">{blurb}</p>

@@ -18,7 +18,7 @@ from src.analysis import league_analysis
 from src.answer_page import render_page
 from src.ask import (_db_path, archive_stats, ask, draft_analysis,
                      ensure_team_luck, ensure_team_managers, load_answer,
-                     save_answer)
+                     save_answer, skill_analysis)
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -890,6 +890,12 @@ def answer_chart(chart_id: str):
         raise HTTPException(404, "No such chart.")
     return FileResponse(path, media_type="image/png",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.get("/stats/skill")
+def skill_endpoint():
+    """Drafted vs acquired value per team-season. 2020 onward - see skill_analysis."""
+    return skill_analysis()
 
 
 @app.get("/stats/draft")

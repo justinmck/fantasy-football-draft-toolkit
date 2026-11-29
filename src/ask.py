@@ -901,3 +901,105 @@ def draft_analysis(engine=None, db: Path | None = None) -> dict:
            "position_depth": sorted(depth, key=lambda d: (d["year"], d["position"]))}
     _DRAFT_CACHE.update(key=key, value=out)
     return out
+
+
+# --- skill: what a manager actually did -------------------------------------
+
+ROSTER_FROM_SEASON = 2020
+
+
+def skill_analysis(db: Path | None = None) -> dict:
+    """Separate what a manager built from what the schedule gave them.
+
+    A record is three things stacked: the players you drafted, the players you
+    added afterwards, and the draw. The draw is already measured -
+    `expected_wins` keeps the scoring and throws the schedule away - so what
+    is left is the roster, and `roster_weeks` says who owned each player the
+    week he scored.
+
+    Three quantities per team-season, all from *started* players, because
+    points on a bench are not a record:
+
+      `drafted`  - started points from players this team drafted that year
+      `acquired` - started points from everyone else: waivers and trades
+      `bench`    - points left on the bench, which is a lineup decision
+
+    Each is indexed against that season's league mean, so 2023 and 2025 are
+    comparable despite PPR arriving in 2024.
+
+    **2020 onward only.** ESPN serves weekly rosters for about seven seasons
+    and returns nothing for 2009-2019, so this cannot be the all-time view the
+    rest of the archive is.
+    """
+    path = db or _db_path()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                           "AND name='roster_weeks'").fetchone():
+            return {"available": False}
+
+        rows = [dict(r) for r in con.execute("""
+            SELECT rw.year, rw.team_id,
+                   SUM(CASE WHEN rw.started = 1 AND d.player_id IS NOT NULL
+                            THEN rw.points ELSE 0 END)  AS drafted,
+                   SUM(CASE WHEN rw.started = 1 AND d.player_id IS NULL
+                            THEN rw.points ELSE 0 END)  AS acquired,
+                   SUM(CASE WHEN rw.started = 0 THEN rw.points ELSE 0 END) AS bench,
+                   COUNT(DISTINCT rw.week)             AS weeks
+            FROM roster_weeks rw
+            LEFT JOIN drafts d
+                   ON d.league_id = rw.league_id AND d.year = rw.year
+                  AND d.team_id = rw.team_id AND d.player_id = rw.player_id
+            WHERE rw.league_id = ? AND rw.points IS NOT NULL
+            GROUP BY rw.year, rw.team_id
+        """, (MCFL_LEAGUE_ID,))]
+
+        luck = {(r["year"], r["team_id"]): r for r in con.execute(
+            "SELECT year, team_id, manager, actual_wins, expected_wins, luck "
+            "FROM team_luck WHERE league_id = ?", (MCFL_LEAGUE_ID,))}
+    except sqlite3.Error:
+        return {"available": False}
+    finally:
+        con.close()
+
+    # League means per season, so the PPR change does not read as skill.
+    means: dict = {}
+    for r in rows:
+        m = means.setdefault(r["year"], {"drafted": 0.0, "acquired": 0.0,
+                                         "bench": 0.0, "n": 0})
+        for k in ("drafted", "acquired", "bench"):
+            m[k] += r[k] or 0.0
+        m["n"] += 1
+
+    out = []
+    for r in rows:
+        m = means[r["year"]]
+        if not m["n"]:
+            continue
+        l = luck.get((r["year"], r["team_id"]))
+        if not l or not l["manager"]:
+            continue
+        started = (r["drafted"] or 0) + (r["acquired"] or 0)
+        out.append({
+            "year": r["year"], "team_id": r["team_id"], "manager": l["manager"],
+            "weeks": r["weeks"],
+            "drafted": round(r["drafted"] or 0, 1),
+            "acquired": round(r["acquired"] or 0, 1),
+            "bench": round(r["bench"] or 0, 1),
+            "started": round(started, 1),
+            # Indexed to 1.0 = the league's average team that season.
+            "drafted_idx": round((r["drafted"] or 0) / (m["drafted"] / m["n"]), 3)
+                           if m["drafted"] else None,
+            "acquired_idx": round((r["acquired"] or 0) / (m["acquired"] / m["n"]), 3)
+                            if m["acquired"] else None,
+            "bench_idx": round((r["bench"] or 0) / (m["bench"] / m["n"]), 3)
+                         if m["bench"] else None,
+            "acquired_share": round((r["acquired"] or 0) / started, 3) if started else None,
+            "expected_wins": l["expected_wins"],
+            "actual_wins": l["actual_wins"],
+            "luck": l["luck"],
+        })
+
+    return {"available": bool(out), "from_season": ROSTER_FROM_SEASON,
+            "seasons": sorted({r["year"] for r in out}), "teams": out}

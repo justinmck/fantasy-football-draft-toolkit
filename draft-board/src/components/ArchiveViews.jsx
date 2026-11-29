@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-react";
 
 import ArchiveGraphs from "./ArchiveGraphs";
 import DraftAnalysis from "./DraftAnalysis";
+import SkillAnalysis from "./SkillAnalysis";
 
 /**
  * The archive below the ask box: a nav of views, each a filterable table.
@@ -227,20 +228,19 @@ export const VIEWS = {
     blurb: "The numbers in the tables, as shapes. Season filters apply here too.",
     sort: { key: "year", dir: "asc" },
   },
+  skill: {
+    nav: "Skill",
+    title: "Draft, waivers, and the draw",
+    blurb: "A record is three things stacked: who you drafted, who you added afterwards, " +
+           "and the schedule. Expected wins removes the schedule - this is what is left.",
+    sort: { key: "year", dir: "desc" },
+  },
   draft: {
     nav: "Draft analysis",
     title: "Draft analysis",
     blurb: "Every drafted pick on record, graded on the value it returned. Where draft " +
            "value actually comes from, who finds it, and whether finding it wins anything. " +
            "Narrow the seasons to ask the same questions of any window.",
-    sort: { key: "year", dir: "asc" },
-  },
-  scoring: {
-    nav: "Scoring by season",
-    title: "League scoring, year by year",
-    blurb: "Average points per team per played regular-season week. Season length and league " +
-           "size both changed over the years, so per-week is the only fair comparison - and " +
-           "even then, 2024 onward is not comparable to what came before it.",
     sort: { key: "year", dir: "asc" },
   },
 };
@@ -429,8 +429,8 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
     ],
   };
 
-  const rows = { records: recordRows, seasons: seasonRows, scoring: scoringRows,
-                 graphs: recordRows, draft: [], current: currentRows }[view];
+  const rows = { records: recordRows, seasons: seasonRows, graphs: recordRows,
+                 draft: [], skill: [], current: currentRows }[view];
   const windowLabel = years.length === 0
     ? `${allYears[allYears.length - 1]}–${allYears[0]}`
     : [...years].sort((a, b) => a - b).join(", ");
@@ -447,7 +447,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
 
       {view !== "current" && (
       <div className="mt-5 flex flex-wrap items-end gap-4 border border-line bg-surface-panel p-4">
-        {view !== "records" && view !== "current" && (
+        {view !== "records" && view !== "current" && view !== "skill" && (
           <Dropdown
             label="Seasons"
             options={allYears}
@@ -456,8 +456,8 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             allLabel="All seasons"
           />
         )}
-        {view !== "scoring" && view !== "graphs" && view !== "draft"
-          && view !== "current" && (
+        {view !== "graphs" && view !== "draft"
+          && view !== "current" && view !== "skill" && (
           // Single-select, same control: a native <select> renders its popup in
           // the OS's own styling, which on macOS is a white menu dropped on top
           // of a dark page.
@@ -486,14 +486,17 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       )}
 
       <div className="mt-4">
-        {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
+        {view === "skill" ? <SkillAnalysis apiUrl={apiUrl} />
+          : view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
           : view === "graphs"
             ? <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }} franchises={recordRows} years={years} />
             : <SortableTable columns={COLUMNS[view]} rows={rows} sort={sort} onSort={onSort} />}
       </div>
 
       <p className="mt-3 text-[11.5px] text-ink-faint">
-        {view === "current"
+        {view === "skill"
+          ? "Started points only, indexed to each season's league average."
+          : view === "current"
           ? "Luck is actual wins minus expected. A positive number means the standings " +
             "flatter them; a negative one means their scoring deserved better."
           : view === "draft"
