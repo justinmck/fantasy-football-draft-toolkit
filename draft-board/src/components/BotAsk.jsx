@@ -201,7 +201,6 @@ const SUGGESTIONS = [
   "Has anyone ever started 0-6?",
   "What are the worst full seasons?",
   "Who has the most last-place finishes?",
-  "How has scoring changed across seasons?",
 ];
 
 // --- the page --------------------------------------------------------------
