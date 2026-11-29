@@ -345,15 +345,25 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
         </div>
       </nav>
 
+      {/* The league's own banner artwork, full bleed. Its navy is close enough
+          to the page that the band reads as part of it rather than as a
+          pasted-in rectangle. */}
+      <div className="border-b border-line bg-[#000620]">
+        <img src="/banner.jpg" alt="MCFL Fantasy Football League"
+             className="mx-auto block h-28 w-auto max-w-full object-contain sm:h-36" />
+      </div>
+
       <header className="border-b border-line">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-9">
-          <div>
+        <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-between gap-4 px-5 py-7">
+          <div className="flex items-center gap-4">
+            <div>
             <h1 className="font-serif text-[34px] leading-none tracking-[-0.01em] text-ink">
               McFL Stats
             </h1>
             <p className="mt-2 text-[14px] text-ink-muted">
               Every season has a story. Here are the numbers.
             </p>
+            </div>
           </div>
           <div className="text-[12px] leading-relaxed text-ink-faint sm:text-right">
             <span className="inline-flex items-center gap-1.5">
@@ -419,7 +429,7 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && submit()}
-              placeholder="What do you want to know?"
+              placeholder="Has anyone ever started 0-6?"
               maxLength={500}
               className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[16px] text-ink
                 placeholder:text-ink-faint outline-none"

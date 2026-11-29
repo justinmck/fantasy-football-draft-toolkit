@@ -1,17 +1,12 @@
 {
-  "name": "Justin's Draft Assistant",
-  "short_name": "Draft Assistant",
-  "description": "Live fantasy draft recommendations that account for your open roster slots, how long a player will last, and how much the projection can be trusted.",
+  "name": "McFL Stats",
+  "short_name": "McFL Stats",
+  "description": "Eighteen seasons of McFL fantasy football history, and a bot that answers questions about them.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0a0e14",
   "theme_color": "#0a0e14",
   "icons": [
-    {
-      "src": "/favicon.svg",
-      "type": "image/svg+xml",
-      "sizes": "any"
-    },
     {
       "src": "/icon-192.png",
       "type": "image/png",
