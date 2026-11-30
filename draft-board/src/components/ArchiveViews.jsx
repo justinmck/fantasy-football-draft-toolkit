@@ -385,7 +385,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       { key: "win_pct", label: "Win %", right: true, strong: true,
         render: (r) => fmtPct(r.win_pct) },
       { key: "titles", label: "Titles", right: true },
-      { key: "last_places", label: "Last place", right: true },
+      { key: "last_places", label: "Last place finishes", right: true },
       { key: "ppg", label: "Pts / game", right: true,
         render: (r) => (
           <span className="inline-flex items-center justify-end">
