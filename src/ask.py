@@ -123,7 +123,15 @@ _NICKNAMES_RAW = [
 NICKNAMES = {(_norm(o), _norm(t)): n for o, t, n in _NICKNAMES_RAW}
 
 # The one team whose ESPN name is just shouting.
-TEAM_RENAMES = {_norm("TIM EDWARDS"): "Tim's Team"}
+# Team names that are somebody's full legal name. The archive is public and
+# the bot now answers in team names rather than manager names, so one of these
+# left unmapped prints a real person's surname into a shared answer.
+TEAM_RENAMES = {
+    _norm("TIM EDWARDS"): "Tim's Team",
+    # Ryan's last four seasons ran under his own name; the two before that
+    # were Team McDowell, which is the name the league knew the franchise by.
+    _norm("RYAN MCDOWELL"): "Team McDowell",
+}
 
 # McKendrys on one side, McDowells on the other. Division *names* live on the
 # mSettings view while the id is on the team, so the id is what gets stored.
@@ -144,31 +152,55 @@ def ensure_team_managers(engine) -> int:
     Rebuilt from `NICKNAMES` on every boot rather than migrated, because it is
     derived data: the list above is the source of truth and a stale row here
     would be a silent wrong answer.
+
+    `franchise` is the manager's current team name and `team_names` counts how
+    many they have used. People in this league are known by their team, so an
+    answer that says "Kristin beat Sam" is answering in the wrong register -
+    it should say Husky Express beat Stretchy Pups Elite. The per-season
+    `team_name` is still there for anything that happened under an older one.
     """
     from sqlalchemy import text as _text
 
     with engine.begin() as conn:
+        conn.execute(_text("DROP TABLE IF EXISTS team_managers"))
         conn.execute(_text("""
-            CREATE TABLE IF NOT EXISTS team_managers (
+            CREATE TABLE team_managers (
                 league_id TEXT, year INTEGER, team_id INTEGER,
                 manager TEXT, team_name TEXT,
+                franchise TEXT, team_names INTEGER,
                 PRIMARY KEY (league_id, year, team_id)
             )"""))
         rows = conn.execute(_text(
             "SELECT year, team_id, team_name, owner_name FROM teams WHERE league_id = :l"
         ), {"l": MCFL_LEAGUE_ID}).fetchall()
-        conn.execute(_text("DELETE FROM team_managers WHERE league_id = :l"),
-                     {"l": MCFL_LEAGUE_ID})
+
+        # One pass to learn each manager's current name and how many they have
+        # used, then a second to write the rows - a season row cannot know
+        # either from its own values.
+        seen: dict[str, dict] = {}
+        for year, team_id, team_name, owner_name in rows:
+            manager = manager_of(owner_name, team_name)
+            if not manager:
+                continue
+            shown = display_team(team_name)
+            entry = seen.setdefault(manager, {"year": None, "current": None, "names": set()})
+            entry["names"].add(shown)
+            if entry["year"] is None or year > entry["year"]:
+                entry["year"], entry["current"] = year, shown
+
         written = 0
         for year, team_id, team_name, owner_name in rows:
             manager = manager_of(owner_name, team_name)
             if not manager:
                 continue
+            entry = seen[manager]
             conn.execute(_text(
-                "INSERT INTO team_managers (league_id, year, team_id, manager, team_name) "
-                "VALUES (:l, :y, :t, :m, :n)"),
+                "INSERT INTO team_managers (league_id, year, team_id, manager, "
+                "team_name, franchise, team_names) "
+                "VALUES (:l, :y, :t, :m, :n, :f, :c)"),
                 {"l": MCFL_LEAGUE_ID, "y": year, "t": team_id,
-                 "m": manager, "n": display_team(team_name)})
+                 "m": manager, "n": display_team(team_name),
+                 "f": entry["current"], "c": len(entry["names"])})
             written += 1
     return written
 
@@ -281,6 +313,28 @@ Quinn), one person can hold several accounts, and a single manager has used
 as many as six team names. `teams.owner_name` also holds people's full legal
 names - use `team_managers.manager`, which is what they are called, and never
 print an `owner_name` in an answer.
+
+**Match on the person, answer with the team.** People ask about each other by
+first name, because that is who they are to each other - but a fantasy league
+talks in team names, and an answer phrased as "Kristin beat Sam" is answering
+a different question from the one asked. So `manager` is how you *find* a
+franchise and `team_managers.franchise` - their current team name - is how you
+*name* it in the answer:
+
+> What is Kristin's record against Sam?
+> Husky Express is 7-4 against Stretchy Pups Elite.
+
+Use the manager's name only when the question is explicitly about the person
+rather than the team ("who has managed longest"), or when naming both would
+be clearer than naming one.
+
+`team_managers.team_names` counts how many names that franchise has run
+under. When it is more than one and the answer is about their whole history,
+say so in a short clause - "Husky Express, who have run under two names" -
+because someone who remembers them as Team Husky Express needs to know the
+rows were counted together. For a single season, use that season's
+`team_name` and say which year it belonged to. Do not list every name a
+franchise has used unless the question is about the names.
 
 ## Luck, and what a team deserved
 
