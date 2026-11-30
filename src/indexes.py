@@ -37,6 +37,14 @@ INDEXES: list[tuple[str, str, str]] = [
     ("idx_drafts_year_playerid", "drafts", "drafts(year, player_id)"),
     ("idx_teams_teamid_year", "teams", "teams(team_id, year)"),
     ("idx_nsp_year", "next_season_projections", "next_season_projections(year)"),
+    # Box scores. Without these, opening one game scans all 22k roster rows
+    # and then, for each of the ~30 it keeps, walks the ~700 player rows of
+    # that week looking for a player id - about 21,000 comparisons to render
+    # one lineup. Both become point lookups.
+    ("idx_roster_weeks_game", "roster_weeks",
+     "roster_weeks(league_id, year, week, team_id)"),
+    ("idx_player_weeks_lookup", "player_weeks",
+     "player_weeks(league_id, year, week, player_id)"),
 ]
 
 

@@ -630,6 +630,172 @@ def load_answer(answer_id: str, *, db: Path | None = None) -> dict | None:
 # showing before anyone asks anything - and they cost a few milliseconds of SQL
 # rather than a model call, so the landing page is free to render them.
 
+# ESPN's lineup slot ids, as they actually appear in this league's data.
+# 20 is the bench and 21 injured reserve; everything else is a starting spot.
+LINEUP_SLOTS = {0: "QB", 2: "RB", 3: "RB/WR", 4: "WR", 5: "WR/TE", 6: "TE",
+                16: "D/ST", 17: "K", 20: "BE", 21: "IR", 23: "FLEX"}
+
+# The order a box score is read in, which is not the order of the slot ids.
+SLOT_ORDER = {"QB": 0, "RB": 1, "RB/WR": 2, "WR": 3, "WR/TE": 4, "TE": 5,
+              "FLEX": 6, "D/ST": 7, "K": 8, "BE": 9, "IR": 10}
+
+
+def game_log(db: Path | None = None) -> dict:
+    """Every game in the archive, one row per matchup.
+
+    `team_weeks` holds two rows per game - one from each side - so the same
+    game would otherwise be listed twice, once as a win and once as a loss.
+    Keeping the row with the lower `team_id` is arbitrary but stable; `home`
+    and `away` below mean nothing more than that, since fantasy has no venue.
+
+    The `detail` flag is what the UI needs to know before it offers to expand a
+    row: lineups exist from 2020 and not before, and a row that opens onto
+    nothing is worse than one that says so up front.
+    """
+    path = db or _db_path()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                           "AND name='team_weeks'").fetchone():
+            return {"available": False}
+
+        # Read the floors off the data rather than restating the constants in
+        # `espn_history`. They are facts about this database - a league pulled
+        # with `--since 2022` has different ones - and the page uses them to
+        # tell visitors what it has, so a stale constant would be a lie in the
+        # interface rather than a wrong number in a log.
+        def _floor(table):
+            if not con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                               "AND name=?", (table,)).fetchone():
+                return None
+            return con.execute(f"SELECT MIN(year) FROM {table} WHERE league_id = ?",
+                               (MCFL_LEAGUE_ID,)).fetchone()[0]
+
+        detail_from = _floor("roster_weeks")
+        scoring_from = _floor("player_weeks")
+
+        rows = [dict(r) for r in con.execute("""
+            SELECT tw.year, tw.week, tw.is_playoff,
+                   tw.team_id          AS home_id,
+                   tw.opponent_id      AS away_id,
+                   tw.score            AS home_score,
+                   tw.opponent_score   AS away_score,
+                   hm.manager          AS home_manager,
+                   hm.team_name        AS home_name,
+                   am.manager          AS away_manager,
+                   am.team_name        AS away_name
+            FROM team_weeks tw
+            LEFT JOIN team_managers hm
+                   ON hm.league_id = tw.league_id AND hm.year = tw.year
+                  AND hm.team_id = tw.team_id
+            LEFT JOIN team_managers am
+                   ON am.league_id = tw.league_id AND am.year = tw.year
+                  AND am.team_id = tw.opponent_id
+            WHERE tw.league_id = ?
+              AND tw.outcome IN ('W','L','T')
+              AND tw.opponent_id IS NOT NULL
+              AND tw.team_id < tw.opponent_id
+            ORDER BY tw.year DESC, tw.week DESC, tw.team_id
+        """, (MCFL_LEAGUE_ID,))]
+
+        for r in rows:
+            home, away = r["home_score"] or 0, r["away_score"] or 0
+            r["margin"] = round(abs(home - away), 1)
+            r["total"] = round(home + away, 1)
+            r["winner"] = ("home" if home > away else "away" if away > home else "tie")
+            r["detail"] = detail_from is not None and r["year"] >= detail_from
+            r["ppr"] = r["year"] >= PPR_FROM_SEASON
+            r["id"] = f"{r['year']}-{r['week']}-{r['home_id']}"
+
+        return {"available": True, "games": rows,
+                "detail_from": detail_from, "scoring_from": scoring_from,
+                "ppr_from": PPR_FROM_SEASON}
+    finally:
+        con.close()
+
+
+def box_score(year: int, week: int, team_id: int, db: Path | None = None) -> dict:
+    """Both lineups for one game, starters first.
+
+    Only possible from 2020. Before that ESPN serves one static end-of-season
+    roster for every week of a migrated season, so there is no honest way to
+    say who was in a lineup - see `pull_player_week` for what was tried. The
+    caller gets `available: False` and a reason rather than a plausible
+    invention.
+    """
+    path = db or _db_path()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        game = con.execute("""
+            SELECT year, week, is_playoff, team_id, opponent_id, score,
+                   opponent_score, outcome
+            FROM team_weeks
+            WHERE league_id = ? AND year = ? AND week = ? AND team_id = ?
+        """, (MCFL_LEAGUE_ID, year, week, team_id)).fetchone()
+        if game is None:
+            return {"available": False, "reason": "No such game."}
+
+        sides = [game["team_id"], game["opponent_id"]]
+        if not con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                           "AND name='roster_weeks'").fetchone():
+            return {"available": False, "reason": "No weekly rosters stored."}
+
+        placeholders = ",".join("?" for _ in sides)
+        entries = [dict(r) for r in con.execute(f"""
+            SELECT rw.team_id, rw.player_name, rw.lineup_slot, rw.started,
+                   rw.points, pw.position, pw.projected_points
+            FROM roster_weeks rw
+            LEFT JOIN player_weeks pw
+                   ON pw.league_id = rw.league_id AND pw.year = rw.year
+                  AND pw.week = rw.week AND pw.player_id = rw.player_id
+            WHERE rw.league_id = ? AND rw.year = ? AND rw.week = ?
+              AND rw.team_id IN ({placeholders})
+        """, (MCFL_LEAGUE_ID, year, week, *sides))]
+
+        if not entries:
+            return {"available": False,
+                    "reason": f"Lineups are only recorded from "
+                              f"{ROSTER_FROM_SEASON}; {year} has final scores only."}
+
+        names = {r["team_id"]: dict(r) for r in con.execute("""
+            SELECT team_id, manager, team_name FROM team_managers
+            WHERE league_id = ? AND year = ?
+        """, (MCFL_LEAGUE_ID, year))}
+
+        out = []
+        for side, score in ((sides[0], game["score"]),
+                            (sides[1], game["opponent_score"])):
+            mine = [e for e in entries if e["team_id"] == side]
+            for e in mine:
+                e["slot"] = LINEUP_SLOTS.get(e["lineup_slot"], "?")
+            mine.sort(key=lambda e: (SLOT_ORDER.get(e["slot"], 99),
+                                     -(e["points"] or 0)))
+            starters = [e for e in mine if e["started"] == 1]
+            bench = [e for e in mine if e["started"] != 1]
+            meta = names.get(side) or {}
+            out.append({
+                "team_id": side,
+                "manager": meta.get("manager"),
+                "name": meta.get("team_name"),
+                "score": score,
+                # The sum of the starters should equal the team's score. When
+                # it does not, the lineup is telling a different story from the
+                # scoreboard and the UI says so rather than quietly showing a
+                # total that does not add up.
+                "starters_total": round(sum(e["points"] or 0 for e in starters), 1),
+                "bench_total": round(sum(e["points"] or 0 for e in bench), 1),
+                "starters": starters,
+                "bench": bench,
+            })
+
+        return {"available": True, "year": year, "week": week,
+                "is_playoff": bool(game["is_playoff"]), "teams": out}
+    finally:
+        con.close()
+
+
 def archive_stats(db: Path | None = None) -> dict:
     """Season scoring and all-time franchise records for one league."""
     path = db or _db_path()
@@ -655,6 +821,19 @@ def archive_stats(db: Path | None = None) -> dict:
         for r in scoring:
             r["ppr"] = r["year"] >= PPR_FROM_SEASON
             r["format"] = "PPR" if r["ppr"] else "Standard"
+
+        # Games, not team-weeks. `team_weeks` holds two rows per game, so the
+        # masthead read "2,976 games" where the archive holds 1,467 - and once
+        # the box score tab prints its own count, the two numbers sit on the
+        # same page contradicting each other.
+        # Not `games`: two later loops use that name for a franchise's own
+        # game count, and the last one to run wins. The masthead was printing
+        # the final team-season's games played.
+        game_count = con.execute("""
+            SELECT COUNT(*) FROM team_weeks
+            WHERE league_id = ? AND outcome IN ('W','L','T')
+              AND opponent_id IS NOT NULL AND team_id < opponent_id
+        """, (MCFL_LEAGUE_ID,)).fetchone()[0]
 
         # Franchises are keyed on team_id, which survives the renames; the name
         # shown is the most recent one they used.
@@ -783,6 +962,7 @@ def archive_stats(db: Path | None = None) -> dict:
         return {
             "available": True,
             "seasons": len(scoring),
+            "games": game_count,
             "ppr_from": PPR_FROM_SEASON,
             "luck": sorted(luck, key=lambda r: -r["diff"]),
             "scoring": scoring,
@@ -805,6 +985,52 @@ def _db_fingerprint(path: Path) -> tuple:
         return (st.st_mtime_ns, st.st_size)
     except OSError:
         return (0, 0)
+
+
+def _standardize_by_season(picks: list[dict], depth: list[dict],
+                           years: list[int]) -> None:
+    """Add `vorp_adj`: VORP in standard deviations of that season's own draft.
+
+    Raw VORP is not comparable across this league's eras, and the two reasons
+    compound.
+
+    PPR arrived in 2024 and every reception became a point, which widens the
+    whole distribution - the standard deviation of a season's picks runs 62-68
+    in 2022-23 and 82-84 in 2024-25. Separately, the league grew from eight
+    teams to fourteen, so a modern draft makes 224 picks where 2009 made 30,
+    and more draws from the same distribution produce more extreme draws
+    whatever anyone's judgment was.
+
+    Together they meant an all-time "best picks" list was mostly a list of
+    recent picks: ten of the top twenty came from 2024 onward, three seasons
+    out of eighteen. Adjusted, the top five span 2013 to 2026.
+
+    Subtracting the season mean as well as dividing by its spread moves the
+    zero. `vorp_adj` is value against *the average player drafted that year*,
+    not against replacement level. For grading a pick that is arguably the
+    better benchmark - the question is what else was on the board - but it is
+    a different question from the raw number, so both are kept and the UI
+    shows both.
+
+    Mutates in place; a season with fewer than two picks, or one where every
+    pick scored identically, gets None rather than a divide by zero.
+    """
+    for year in years:
+        season = [p for p in picks if p["year"] == year]
+        if len(season) < 2:
+            for pick in season:
+                pick["vorp_adj"] = None
+            continue
+        values = [p["vorp"] for p in season]
+        mean = sum(values) / len(values)
+        sd = math.sqrt(sum((v - mean) ** 2 for v in values) / len(values))
+        for pick in season:
+            pick["vorp_adj"] = round((pick["vorp"] - mean) / sd, 2) if sd > 0 else None
+        # The same transform for the positional rows, so the position chart is
+        # not a chart of which positions were drafted most recently.
+        for row in depth:
+            if row["year"] == year and row.get("mean_vorp") is not None and sd > 0:
+                row["mean_vorp_adj"] = round((row["mean_vorp"] - mean) / sd, 3)
 
 
 def draft_analysis(engine=None, db: Path | None = None) -> dict:
@@ -919,6 +1145,8 @@ def draft_analysis(engine=None, db: Path | None = None) -> dict:
             "mean_vorp": round(sum(top) / len(top), 1),
             "counted": len(top),
         })
+
+    _standardize_by_season(picks, depth, years)
 
     out = {"available": bool(picks), "years": years, "picks": picks,
            "position_depth": sorted(depth, key=lambda d: (d["year"], d["position"]))}

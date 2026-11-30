@@ -16,9 +16,9 @@ from notebooks.config import CURRENT_SEASON, NEXT_SEASON
 from src.settings import API_ORIGINS, TEAMS
 from src.analysis import league_analysis
 from src.answer_page import render_page
-from src.ask import (_db_path, archive_stats, ask, draft_analysis,
-                     ensure_team_luck, ensure_team_managers, load_answer,
-                     save_answer, skill_analysis)
+from src.ask import (_db_path, archive_stats, ask, box_score, draft_analysis,
+                     ensure_team_luck, ensure_team_managers, game_log,
+                     load_answer, save_answer, skill_analysis)
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -902,6 +902,27 @@ def skill_endpoint():
 def draft_analysis_endpoint():
     """Every drafted pick in league history. Cached on the database file."""
     return draft_analysis(engine)
+
+
+@app.get("/stats/games")
+def game_log_endpoint():
+    """Every game in the archive. Public, like the rest of /stats.
+
+    The whole log ships at once - 1,488 games is a few hundred kilobytes and
+    paginating it would mean a round trip every time someone changed the year
+    filter. The lineups are the expensive half and are fetched per game.
+    """
+    return game_log()
+
+
+@app.get("/stats/games/{year}/{week}/{team_id}")
+def box_score_endpoint(year: int, week: int, team_id: int):
+    """Both lineups for one game, fetched when a row is expanded.
+
+    Not shipped with the log: 22,102 roster rows is two orders of magnitude
+    more data than the scores, and almost all of it is never looked at.
+    """
+    return box_score(year, week, team_id)
 
 
 @app.get("/stats")

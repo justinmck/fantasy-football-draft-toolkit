@@ -16,7 +16,18 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
  * VORP is value over replacement, and replacement level is set per season from
  * that season's league size - this league has run from eight teams to
  * fourteen, so a single baseline would inflate every pick in the small years.
+ *
+ * Everything that compares across seasons uses `vorp_adj` instead: VORP in
+ * standard deviations of that season's own draft. Raw points are not
+ * comparable here. PPR arrived in 2024 and widened the distribution by about
+ * a fifth, and a fourteen-team draft makes 224 picks where 2009 made 30, so
+ * an all-time leaderboard built on raw VORP was largely a leaderboard of
+ * recent seasons. Raw points are still shown beside the adjusted figure -
+ * they are what people remember - but they are never what is ranked.
  */
+
+/** Season-adjusted draft value, in standard deviations. */
+const fmtSd = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(2)}`);
 
 const AXIS = "rgba(148,163,184,0.22)";
 const FAINT = "#64748b";
@@ -182,8 +193,10 @@ export function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colo
                 stroke="#e2e8f0" strokeWidth="1.8" strokeOpacity="0.8" />
         )}
 
-        {/* Where the fitted line crosses zero: the point at which the *average*
-            pick stops beating a replacement-level starter. */}
+        {/* Where the fitted line crosses zero. Since values are season-adjusted,
+            zero is the average player drafted that year, not replacement level -
+            so this is the point at which the average pick stops beating the
+            room rather than stops being startable. */}
         {markZeroCross && f && f.slope !== 0 && (() => {
           const x0 = -f.intercept / f.slope;
           if (!(x0 > xMin && x0 < xMax)) return null;
@@ -192,7 +205,7 @@ export function Scatter({ points, xLabel, yLabel, height = 300, fit = true, colo
               <line x1={px(x0)} x2={px(x0)} y1={pad.t} y2={H - pad.b}
                     stroke="#f87171" strokeWidth="1.3" strokeDasharray="4 3" opacity="0.9" />
               <text x={px(x0) + 6} y={pad.t + 11} fontSize="9.5" fill="#f87171">
-                avg pick = replacement · #{Math.round(x0)}
+                avg pick = draft average · #{Math.round(x0)}
               </text>
             </g>
           );
@@ -316,7 +329,7 @@ export default function DraftAnalysis({ apiUrl, years }) {
     for (const p of picks) {
       if (!p.round) continue;
       (agg[p.round] ||= { label: `Round ${p.round}`, round: p.round, total: 0, n: 0 });
-      agg[p.round].total += p.vorp;
+      agg[p.round].total += p.vorp_adj ?? 0;
       agg[p.round].n += 1;
     }
     return Object.values(agg).sort((a, b) => a.round - b.round)
@@ -331,7 +344,7 @@ export default function DraftAnalysis({ apiUrl, years }) {
     const agg = {};
     for (const r of rows) {
       (agg[r.position] ||= { label: r.position, total: 0, n: 0 });
-      agg[r.position].total += r.mean_vorp * r.counted;
+      agg[r.position].total += (r.mean_vorp_adj ?? 0) * r.counted;
       agg[r.position].n += r.counted;
     }
     return Object.values(agg)
@@ -345,7 +358,7 @@ export default function DraftAnalysis({ apiUrl, years }) {
     const agg = {};
     for (const p of picks) {
       (agg[p.franchise] ||= { label: p.franchise, total: 0, n: 0 });
-      agg[p.franchise].total += p.vorp;
+      agg[p.franchise].total += p.vorp_adj ?? 0;
       agg[p.franchise].n += 1;
     }
     return Object.values(agg)
@@ -363,17 +376,21 @@ export default function DraftAnalysis({ apiUrl, years }) {
       if (p.standing == null) continue;
       const k = `${p.year}|${p.franchise}`;
       (agg[k] ||= { year: p.year, franchise: p.franchise, standing: p.standing, total: 0, n: 0 });
-      agg[k].total += p.vorp;
+      agg[k].total += p.vorp_adj ?? 0;
       agg[k].n += 1;
     }
     return Object.values(agg).filter((r) => r.n >= 5)
       .map((r) => ({ ...r, x: r.total / r.n, y: r.standing }));
   }, [picks]);
 
-  const steals = useMemo(() => [...picks].filter((p) => p.adp != null)
-    .sort((a, b) => b.vorp - a.vorp).slice(0, 10), [picks]);
-  const busts = useMemo(() => [...picks].filter((p) => p.pick <= 36)
-    .sort((a, b) => a.vorp - b.vorp).slice(0, 10), [picks]);
+  // Ranked on the season-adjusted figure, which is the whole point: on raw
+  // VORP half of this list was 2024 onward, three seasons out of eighteen.
+  const steals = useMemo(() => [...picks]
+    .filter((p) => p.adp != null && p.vorp_adj != null)
+    .sort((a, b) => b.vorp_adj - a.vorp_adj).slice(0, 10), [picks]);
+  const busts = useMemo(() => [...picks]
+    .filter((p) => p.pick <= 36 && p.vorp_adj != null)
+    .sort((a, b) => a.vorp_adj - b.vorp_adj).slice(0, 10), [picks]);
 
   if (failed) {
     return <p className="text-[13.5px] text-ink-faint">Draft analysis is unavailable.</p>;
@@ -383,25 +400,30 @@ export default function DraftAnalysis({ apiUrl, years }) {
   }
 
   const scatter = picks.filter((p) => p.pick != null)
-    .map((p) => ({ ...p, x: p.pick, y: p.vorp }));
+    .map((p) => ({ ...p, x: p.pick, y: p.vorp_adj }))
+    .filter((p) => p.y != null);
 
   return (
     <div className="grid gap-5">
       <Panel
         title="Draft pick vs. value returned"
         blurb={`Every drafted player in the selected seasons: where they were taken against
-                the value they returned above a replacement-level starter. The spread inside
-                each round is the point — late picks regularly beat early ones. Hover any dot
-                for the player. ${picks.length.toLocaleString()} picks shown.`}
-        footnote="Coloured by position. Replacement level is set per season from that season's
-                  league size, so an eight-team year is not graded against a fourteen-team one.
-                  The red line is where the fitted trend crosses zero — past it the average
-                  pick no longer beats a replacement-level starter. The spread does not
-                  collapse there, though: the hits keep coming all draft, they just stop being
-                  the expectation."
+                the value they returned, measured in standard deviations of that season's own
+                draft. The spread inside each round is the point — late picks regularly beat
+                early ones. Hover any dot for the player.
+                ${picks.length.toLocaleString()} picks shown.`}
+        footnote="Coloured by position. Value is season-adjusted: PPR arrived in 2024 and
+                  widened the spread by about a fifth, and a fourteen-team draft makes far
+                  more picks than an eight-team one, so raw points would rank recent seasons
+                  above the rest by construction. Zero is the average player drafted that
+                  year. The red line is where the fitted trend crosses it — past that point
+                  the average pick stops beating the room. The spread does not collapse
+                  there: the hits keep coming all draft, they just stop being the
+                  expectation."
       >
         <Scatter
-          points={scatter} xLabel="Draft pick" yLabel="VORP" height={330} markZeroCross
+          points={scatter} xLabel="Draft pick" yLabel="Draft value (season σ)"
+          height={330} markZeroCross
           roundMarks={roundMarks}
           colorOf={(p) => POS_COLOR[p.position] || ACCENT}
           tip={(p) => (
@@ -410,7 +432,8 @@ export default function DraftAnalysis({ apiUrl, years }) {
               <span className="text-ink-faint"> · {p.position} · {p.year}</span>
               <br />
               <span className="text-ink-muted">
-                Pick {p.pick} · {p.franchise} · VORP {fmt1(p.vorp)}
+                Pick {p.pick} · {p.franchise} · {fmtSd(p.vorp_adj)}σ
+                <span className="text-ink-faint"> ({fmt1(p.vorp)} pts)</span>
               </span>
             </>
           )}
@@ -419,18 +442,23 @@ export default function DraftAnalysis({ apiUrl, years }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Where the value comes from, by round"
-               blurb="Average value per pick, by round. This is the shape the scatter above is
-                      made of: the drop is steep early and flat for most of the draft."
-               footnote="Later rounds thin out as league and draft size changed over the years.">
-          <Bars rows={byRound} format={fmt1} note="No picks in range." />
+               blurb="Average value per pick, by round, in standard deviations of that
+                      season's draft. This is the shape the scatter above is made of: the
+                      drop is steep early and flat for most of the draft."
+               footnote="Later rounds thin out as league and draft size changed over the
+                         years. Season-adjusted, so a round is not flattered by how many
+                         of its picks happen to fall in PPR seasons.">
+          <Bars rows={byRound} format={fmtSd} note="No picks in range." />
         </Panel>
 
         <Panel title="Who drafts best"
-               blurb="Average value per pick, by manager. Twenty-five-pick minimum, across
-                      every team name they have run."
+               blurb="Average value per pick, by manager, in standard deviations of each
+                      season's draft. Twenty-five-pick minimum, across every team name they
+                      have run."
                footnote="Average rather than total, so a manager with more seasons isn't
-                         rewarded for volume alone.">
-          <Bars rows={byFranchise} format={fmt1} note="Not enough picks in range." />
+                         rewarded for volume alone — and season-adjusted, so neither is one
+                         who happens to have drafted more often since PPR arrived.">
+          <Bars rows={byFranchise} format={fmtSd} note="Not enough picks in range." />
         </Panel>
       </div>
 
@@ -438,14 +466,15 @@ export default function DraftAnalysis({ apiUrl, years }) {
         title="Positional value, at starter depth"
         blurb="Average value of the players who actually start: the top few at each position
                each season, where 'few' is that season's league size times the lineup
-               requirement. Running backs are worth the early picks; defences are not."
+               requirement, in standard deviations of that season's draft. Running backs are
+               worth the early picks; defences are not."
         footnote="Measured this way on purpose. Averaging over everyone drafted compares how
                   deep people draft a position, not what it is worth - 680 drafted receivers
                   are mostly unstartable and drag the mean to nothing, while nearly every
                   drafted kicker is a starter. Same slice of each pool, so the six are
                   comparable. n is the number of starter-slots counted."
       >
-        <Bars rows={byPosition} format={fmt1} note="No picks in range." />
+        <Bars rows={byPosition} format={fmtSd} note="No picks in range." />
       </Panel>
 
       <Panel
@@ -457,7 +486,8 @@ export default function DraftAnalysis({ apiUrl, years }) {
       >
         <Scatter
           points={teamSeasons}
-          xLabel="Average VORP per pick" yLabel="Finish (1st at top)" height={290}
+          xLabel="Average draft value per pick (season σ)"
+          yLabel="Finish (1st at top)" height={290}
           invertY
           // Finishing position is an integer; "7.5th place" is not a thing.
           yTick={(v) => String(Math.round(v))}
@@ -467,7 +497,7 @@ export default function DraftAnalysis({ apiUrl, years }) {
               <span className="text-ink-faint"> · {p.year}</span>
               <br />
               <span className="text-ink-muted">
-                Finished {p.standing} · {fmt1(p.x)} VORP per pick
+                Finished {p.standing} · {fmtSd(p.x)}σ per pick
               </span>
             </>
           )}
@@ -499,7 +529,8 @@ const PickList = ({ rows }) => (
           <span className="block truncate text-[11.5px] text-ink-faint">{p.franchise}</span>
         </span>
         <span className="shrink-0 text-right text-[12.5px] tabular-nums text-ink-muted">
-          pick {p.pick} · {fmt1(p.vorp)}
+          pick {p.pick} · {fmtSd(p.vorp_adj)}σ
+          <span className="block text-[11px] text-ink-faint">{fmt1(p.vorp)} pts</span>
         </span>
       </div>
     ))}

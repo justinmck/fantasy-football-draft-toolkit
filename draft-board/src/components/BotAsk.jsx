@@ -150,13 +150,27 @@ function Markdown({ text }) {
  * The answer as plain text, for pasting somewhere that has never heard of
  * markdown - which is every group chat.
  *
- * Markdown tables are the problem: pasted raw they arrive as a wall of pipes.
- * Columns are padded to a common width instead, which lines up in any monospace
- * view and stays readable in a proportional one. Bold and backticks are
- * dropped rather than carried through as punctuation.
+ * The answer only. The question used to be prepended, which made sense when
+ * this was imagined as a transcript; in practice people paste these into a
+ * thread where the question has just been asked out loud, and re-stating it
+ * reads like a bot talking to itself.
+ *
+ * Markdown tables are the real work. Pasted raw they arrive as a wall of
+ * pipes, so columns are padded to a common width and numeric ones are
+ * right-aligned, which lines up in any monospace view - iMessage, Slack,
+ * Discord - and stays readable in a proportional one. The rule under the
+ * header is drawn to the width of the table it belongs to rather than an
+ * arbitrary length.
  */
-function toPlainText({ question, answer, url }) {
-  const strip = (t) => String(t).replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+const NUMERIC = /^[-+(]?[$]?[\d,.]+%?\)?$/;
+
+function toPlainText({ answer, url }) {
+  const strip = (t) => String(t)
+    .replace(/\*\*(.+?)\*\*/g, "$1")          // bold
+    .replace(/(^|[\s(])\*([^*\n]+?)\*/g, "$1$2") // italic, not a bullet
+    .replace(/`([^`]+)`/g, "$1")               // code
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");   // links keep their text
+
   const lines = String(answer || "").split("\n");
   const out = [];
   let i = 0;
@@ -167,32 +181,60 @@ function toPlainText({ question, answer, url }) {
   };
   const cols = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => strip(c.trim()));
 
+  // A blank line before a new block, but never two, and never one at the top.
+  const breakBefore = () => {
+    while (out.length && out[out.length - 1] === "") out.pop();
+    if (out.length) out.push("");
+  };
+
   while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
+    const trimmed = (lines[i] || "").trim();
 
     if (trimmed.startsWith("|") && isDiv(lines[i + 1])) {
-      const table = [cols(trimmed)];
+      const head = cols(trimmed);
+      const body = [];
       i += 2;
-      while (i < lines.length && lines[i].trim().startsWith("|")) { table.push(cols(lines[i])); i += 1; }
-      const widths = table[0].map((_, c) =>
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        body.push(cols(lines[i])); i += 1;
+      }
+      const table = [head, ...body];
+      const widths = head.map((_, c) =>
         Math.max(...table.map((r) => (r[c] || "").length)));
-      table.forEach((r, n) => {
-        out.push(r.map((cell, c) =>
-          (cell || "").padEnd(c === r.length - 1 ? 0 : widths[c] + 2)).join("").trimEnd());
-        if (n === 0) out.push("-".repeat(Math.min(widths.reduce((a, b) => a + b + 2, 0), 48)));
-      });
-      out.push("");
+      // Right-align a column only if every value in it is a number. A column
+      // of names right-aligned looks like a mistake; a column of points
+      // left-aligned is hard to compare, which is the whole point of a table.
+      const right = head.map((_, c) =>
+        body.length > 0 && body.every((r) => NUMERIC.test((r[c] || "").trim())));
+
+      const line = (r) => r.map((cell, c) => {
+        const v = cell || "";
+        if (c === r.length - 1 && !right[c]) return v;
+        return right[c] ? v.padStart(widths[c]) : v.padEnd(widths[c]);
+      }).join("  ").trimEnd();
+
+      breakBefore();
+      out.push(line(head));
+      out.push("-".repeat(widths.reduce((a, b) => a + b, 0) + 2 * (widths.length - 1)));
+      for (const r of body) out.push(line(r));
       continue;
     }
 
-    if (!trimmed) { out.push(""); i += 1; continue; }
-    out.push(strip(trimmed.replace(/^#+\s*/, "").replace(/^[-*]\s+/, "- ")));
+    if (!trimmed) { if (out.length) out.push(""); i += 1; continue; }
+
+    // A heading is a line of its own with air above it, not a line of hashes.
+    if (/^#+\s/.test(trimmed)) {
+      breakBefore();
+      out.push(strip(trimmed.replace(/^#+\s*/, "")));
+      i += 1;
+      continue;
+    }
+
+    out.push(strip(trimmed.replace(/^[-*]\s+/, "\u2022 ")));
     i += 1;
   }
 
   const body = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return `${question}\n\n${body}${url ? `\n\n${url}` : ""}`;
+  return url ? `${body}\n\n${url}` : body;
 }
 
 // Grounded in what the archive can actually answer well, and in the questions
@@ -345,7 +387,13 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
               <span className="h-1.5 w-1.5 rounded-full bg-good" />
               Live archive
             </span>
-            <p>18 seasons · 2,976 games</p>
+            {/* Both counts come from the archive. The games figure used to be
+                hardcoded at 2,976, which was team-weeks: every game counted
+                once from each side. */}
+            <p>
+              {stats?.seasons ? `${stats.seasons} seasons` : "The archive"}
+              {stats?.games ? ` · ${stats.games.toLocaleString()} games` : ""}
+            </p>
           </div>
         </div>
       </header>

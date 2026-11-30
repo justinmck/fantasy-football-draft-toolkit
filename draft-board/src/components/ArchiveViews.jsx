@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
 import ArchiveGraphs from "./ArchiveGraphs";
+import BoxScores from "./BoxScores";
 import DraftAnalysis from "./DraftAnalysis";
 import SkillAnalysis from "./SkillAnalysis";
 
@@ -222,6 +223,16 @@ export const VIEWS = {
     blurb: "Final regular-season standings, one row per team-season.",
     sort: { key: "year", dir: "desc" },
   },
+  box: {
+    nav: "Box scores",
+    title: "Every game on record",
+    // No hardcoded count: it grows every Sunday.
+    blurb: "Every game the archive holds, newest first. Open one for the full " +
+           "box score — both lineups, every starter, and what was left on the bench. " +
+           "Lineups exist from 2020; before that ESPN kept the final score and not " +
+           "the rosters.",
+    sort: { key: "year", dir: "desc" },
+  },
   league: {
     nav: "League analysis",
     title: "League analysis",
@@ -362,7 +373,9 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             {r.luck > 0 ? "+" : ""}{r.luck.toFixed(1)}
           </span>
         )) },
-      { key: "projected", label: "Projected", right: true,
+      // "Projected" read as a live forecast of where they will finish. It is
+      // ESPN's draft-day number and has not moved since August.
+      { key: "projected", label: "Initial projection", right: true,
         render: (r) => r.projected ?? "—" },
     ],
     records: [
@@ -425,7 +438,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
   };
 
   const rows = { records: recordRows, seasons: seasonRows, league: recordRows,
-                 draft: [], current: currentRows }[view];
+                 draft: [], box: [], current: currentRows }[view];
   const windowLabel = years.length === 0
     ? `${allYears[allYears.length - 1]}–${allYears[0]}`
     : [...years].sort((a, b) => a - b).join(", ");
@@ -465,7 +478,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
           />
         )}
         <span className="ml-auto self-end pb-1.5 text-right text-[12px] text-ink-faint">
-          {view === "draft"
+          {view === "draft" || view === "box"
             ? "live from the database"
             : view === "league"
             ? `${recordRows.length} managers`
@@ -481,6 +494,9 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
 
       <div className="mt-4">
         {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
+          : view === "box" ? (
+            <BoxScores apiUrl={apiUrl} years={years} franchise={franchise} />
+          )
           : view === "league" ? (
             <div className="grid gap-5">
               <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }}
@@ -513,6 +529,9 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         {view === "current"
           ? "Luck is actual wins minus expected. A positive number means the standings " +
             "flatter them; a negative one means their scoring deserved better."
+          : view === "box"
+          ? "Regular season and playoffs both, with playoff games marked PO. " +
+            "Scores are ESPN's final figures for the week."
           : view === "draft"
           ? "Computed from every drafted pick on record. Hover a dot for the player."
           : <>{view !== "graphs" && "Click a column heading to sort. "}
