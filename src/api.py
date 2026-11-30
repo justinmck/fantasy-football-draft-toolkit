@@ -17,8 +17,9 @@ from src.settings import API_ORIGINS, TEAMS
 from src.analysis import league_analysis
 from src.answer_page import render_page
 from src.ask import (_db_path, archive_stats, ask, box_score, draft_analysis,
-                     ensure_team_luck, ensure_team_managers, game_log,
-                     load_answer, save_answer, skill_analysis)
+                     ensure_playoff_rounds, ensure_team_luck,
+                     ensure_team_managers, game_log, load_answer, save_answer,
+                     skill_analysis)
 from src.db import engine
 from src.indexes import ensure_indexes
 from src import authdb
@@ -48,8 +49,8 @@ from src.scoring import RISK_AVERSION
 from src.biases import fit_league_bias, load_league_bias, persist_league_bias
 from src.espn_history import available_seasons, pull_season, store_season
 from src.jobs import find_active, get_for as get_job_for, start
-from src.migrations import (add_bias_league_id, add_league_id, add_team_owner,
-                            fitted_leagues, seasons_for_league)
+from src.migrations import (add_bias_league_id, add_league_id, add_playoff_tier,
+                            add_team_owner, fitted_leagues, seasons_for_league)
 from src.espn_draft import (
     ESPN_SYNCS, DraftSync, EspnAuthError, EspnDraftClient, EspnUnavailable,
     all_teams, list_leagues, resolve_my_team_id, team_display,
@@ -85,9 +86,11 @@ try:
     # Same contract: additive, idempotent, and safe on every boot.
     add_bias_league_id(engine)
     add_team_owner(engine)
+    add_playoff_tier(engine)
     # Derived from the identity table in src/ask.py, so McFL-Bot can join it.
     ensure_team_managers(engine)
     ensure_team_luck(engine)
+    ensure_playoff_rounds(engine)
 except Exception as exc:  # pragma: no cover - depends on DB permissions
     log.warning("could not prepare database: %s", exc)
 

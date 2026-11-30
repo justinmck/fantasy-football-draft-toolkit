@@ -361,7 +361,10 @@ did X score in week N" and for single-game records.
 `roster_weeks` is the companion, and answers a different question: who *owned*
 a player that week and whether they `started` him (`started = 1`). Join the
 two on `(year, week, player_id)` to ask whether a big week actually helped
-anyone, or whether it happened on a bench.
+anyone, or whether it happened on a bench. From `roster_weeks` you can reach
+the game itself - join `team_weeks` on `(league_id, year, week, team_id)` -
+which is how a player's week gets named as a final rather than as a week
+number. See the playoff-round trap below.
 
 Three floors, and they are not the same year:
 - `player_weeks` starts in **2018**. ESPN keeps a player list for 2009-2017 but
@@ -379,6 +382,16 @@ week-level question with a season total unless you label it as one.
 - **The regular season is not a fixed length.** 14 weeks in most years, 15 in
   2021-2023. Never hardcode it. `team_weeks.is_playoff` already encodes the
   boundary - use it instead of comparing week numbers to a constant.
+- **Name a playoff game by its round, not its week number.** Nobody in this
+  league calls the 2020 final "week 16". `team_weeks.playoff_round` holds the
+  name - Championship, Third place, Semifinal, Quarterfinal, Placement,
+  Consolation - and is NULL for every regular-season game, which is the
+  signal to use the week number instead. So: "Week 10 of 2024", but "the 2020
+  Championship" or "the 2019 Semifinal". Select it whenever you report when a
+  game happened, including in a table of individual weeks: a 52-point game in
+  a final is a different story from a 52-point game in week six. If the round
+  is NULL on a playoff game, say "the 2016 playoffs" rather than inventing a
+  round.
 - **Compare win rate, not win totals**, across seasons of different lengths.
 - **The league changed size**: 8 teams through 2016, 10 in 2017-2019, 12 in
   2020-2023, 14 from 2024. "Finished last" means something different in each.
@@ -693,6 +706,122 @@ LINEUP_SLOTS = {0: "QB", 2: "RB", 3: "RB/WR", 4: "WR", 5: "WR/TE", 6: "TE",
 SLOT_ORDER = {"QB": 0, "RB": 1, "RB/WR": 2, "WR": 3, "WR/TE": 4, "TE": 5,
               "FLEX": 6, "D/ST": 7, "K": 8, "BE": 9, "IR": 10}
 
+# ESPN's three brackets, stored raw in `team_weeks.playoff_tier`.
+WINNERS = "WINNERS_BRACKET"
+WINNERS_CONSOLATION = "WINNERS_CONSOLATION_LADDER"
+LOSERS_CONSOLATION = "LOSERS_CONSOLATION_LADDER"
+
+# Counted back from the final, which is the only fixed end of a bracket. The
+# league has played a two-round playoff (four teams, 2009-2023) and a
+# three-round one (six teams from 2024, with the top two seeds on a first-round
+# bye), so counting forwards would call 2024's opening round a semifinal.
+ROUND_FROM_END = ["Championship", "Semifinal", "Quarterfinal"]
+
+# The order the rounds are offered in, most consequential first, so a filter
+# list doesn't arrive alphabetised with "Championship" under "Consolation".
+ROUND_ORDER = ["Championship", "Third place", "Semifinal", "Quarterfinal",
+               "Placement", "Consolation", "Playoff"]
+
+
+def name_playoff_rounds(games: list[dict]) -> None:
+    """Give each playoff game the name the league would use for it, in place.
+
+    `playoff_tier` says which bracket a game belongs to but not how deep into
+    it the game is - every round of the winners bracket carries the same label
+    - so the round is the distance from that season's last winners-bracket
+    week. That has to be measured per season: the playoffs have been two weeks
+    long and three, and the regular season 14 weeks, 15 and 16.
+
+    The third-place game is the one case worth naming separately, and it is
+    identifiable without the final standings (which are empty while a season is
+    running): it is the last week's placement game between the two teams that
+    lost the semifinal. The other placement games are teams knocked out earlier
+    playing for fifth, which is a real thing to be playing for but not a thing
+    with a name.
+
+    A playoff game with no tier - any season pulled before `playoff_tier`
+    existed - is left as a plain "Playoff" rather than being named on a guess.
+    """
+    by_season: dict[int, list[dict]] = {}
+    for g in games:
+        if g.get("is_playoff"):
+            by_season.setdefault(g["year"], []).append(g)
+
+    for season in by_season.values():
+        wb_weeks = sorted({g["week"] for g in season if g.get("tier") == WINNERS})
+
+        for g in season:
+            tier = g.get("tier")
+            if tier == WINNERS and g["week"] in wb_weeks:
+                depth = len(wb_weeks) - 1 - wb_weeks.index(g["week"])
+                g["round"] = (ROUND_FROM_END[depth] if depth < len(ROUND_FROM_END)
+                              else f"Playoff round {wb_weeks.index(g['week']) + 1}")
+            elif tier == WINNERS_CONSOLATION:
+                g["round"] = "Placement"
+            elif tier == LOSERS_CONSOLATION:
+                g["round"] = "Consolation"
+            else:
+                g["round"] = "Playoff"
+
+        if len(wb_weeks) < 2:
+            continue
+        semi_week, final_week = wb_weeks[-2], wb_weeks[-1]
+        beaten = set()
+        for g in season:
+            if g.get("tier") != WINNERS or g["week"] != semi_week:
+                continue
+            if g["winner"] == "home":
+                beaten.add(g["away_id"])
+            elif g["winner"] == "away":
+                beaten.add(g["home_id"])
+        for g in season:
+            if (g.get("tier") == WINNERS_CONSOLATION and g["week"] == final_week
+                    and beaten and {g["home_id"], g["away_id"]} <= beaten):
+                g["round"] = "Third place"
+
+
+def ensure_playoff_rounds(engine) -> int:
+    """Write each playoff game's round onto `team_weeks`, both sides.
+
+    Same reason as `team_managers` and `team_luck`: McFL-Bot writes its own
+    SQL and cannot call `name_playoff_rounds`, so a round computed only on the
+    way to the page would leave the bot calling the 2020 final "Wk 16" - which
+    is true, and is not what anyone in the league calls it.
+
+    Derived, so rebuilt on every boot rather than migrated. Regular-season
+    rows are left NULL: the round of a week-six game is "week six".
+    """
+    from sqlalchemy import text as _text
+
+    with engine.begin() as conn:
+        cols = {r[1] for r in conn.execute(_text("PRAGMA table_info(team_weeks)"))}
+        if not cols or "playoff_round" not in cols:
+            return 0
+        rows = conn.execute(_text("""
+            SELECT year, week, team_id AS home_id, opponent_id AS away_id,
+                   outcome, playoff_tier AS tier, is_playoff
+            FROM team_weeks
+            WHERE league_id = :l AND is_playoff = 1 AND opponent_id IS NOT NULL
+              AND team_id < opponent_id AND outcome IN ('W','L','T')
+        """), {"l": MCFL_LEAGUE_ID}).mappings().all()
+
+        games = [dict(r) for r in rows]
+        for g in games:
+            g["winner"] = {"W": "home", "L": "away"}.get(g["outcome"], "tie")
+        name_playoff_rounds(games)
+
+        conn.execute(_text("UPDATE team_weeks SET playoff_round = NULL "
+                           "WHERE league_id = :l"), {"l": MCFL_LEAGUE_ID})
+        for g in games:
+            # Both rows of the game, so a query from either side sees it.
+            conn.execute(_text("""
+                UPDATE team_weeks SET playoff_round = :r
+                WHERE league_id = :l AND year = :y AND week = :w
+                  AND team_id IN (:a, :b) AND opponent_id IN (:a, :b)
+            """), {"r": g["round"], "l": MCFL_LEAGUE_ID, "y": g["year"],
+                   "w": g["week"], "a": g["home_id"], "b": g["away_id"]})
+    return len(games)
+
 
 def game_log(db: Path | None = None) -> dict:
     """Every game in the archive, one row per matchup.
@@ -729,8 +858,18 @@ def game_log(db: Path | None = None) -> dict:
         detail_from = _floor("roster_weeks")
         scoring_from = _floor("player_weeks")
 
-        rows = [dict(r) for r in con.execute("""
+        # The round is added by a migration at boot and filled by
+        # `ensure_playoff_rounds`. A database opened before either has run -
+        # or opened read-only - still has to produce a game log, so the column
+        # is selected only when it is there.
+        has_round = any(r[1] == "playoff_round"
+                        for r in con.execute("PRAGMA table_info(team_weeks)"))
+        round_col = "tw.playoff_round" if has_round else "NULL"
+
+        rows = [dict(r) for r in con.execute(f"""
             SELECT tw.year, tw.week, tw.is_playoff,
+                   {round_col}         AS round,
+                   tw.outcome          AS home_outcome,
                    tw.team_id          AS home_id,
                    tw.opponent_id      AS away_id,
                    tw.score            AS home_score,
@@ -757,12 +896,33 @@ def game_log(db: Path | None = None) -> dict:
             home, away = r["home_score"] or 0, r["away_score"] or 0
             r["margin"] = round(abs(home - away), 1)
             r["total"] = round(home + away, 1)
-            r["winner"] = ("home" if home > away else "away" if away > home else "tie")
+            # ESPN's recorded result, not a comparison of the two numbers. The
+            # league has played two games that finished level on points and
+            # were still recorded as wins - the 2010 and 2012 semifinals, both
+            # of which sent someone to a final. Reading the scoreboard instead
+            # would call both a tie and leave those finals with three
+            # qualifiers between them.
+            outcome = r.pop("home_outcome", None)
+            r["winner"] = ({"W": "home", "L": "away", "T": "tie"}.get(outcome)
+                           or ("home" if home > away
+                               else "away" if away > home else "tie"))
             r["detail"] = detail_from is not None and r["year"] >= detail_from
             r["ppr"] = r["year"] >= PPR_FROM_SEASON
             r["id"] = f"{r['year']}-{r['week']}-{r['home_id']}"
 
-        return {"available": True, "games": rows,
+        # A playoff game stored before `playoff_round` was computed - or from a
+        # season pulled without the bracket - still says so rather than being
+        # left blank next to rows that name their round.
+        for r in rows:
+            if r["is_playoff"] and not r["round"]:
+                r["round"] = "Playoff"
+
+        # Only the rounds this archive actually contains, in bracket order, so
+        # the filter can't offer a round nobody has ever played.
+        present = {r.get("round") for r in rows if r.get("round")}
+        rounds = [name for name in ROUND_ORDER if name in present]
+
+        return {"available": True, "games": rows, "rounds": rounds,
                 "detail_from": detail_from, "scoring_from": scoring_from,
                 "ppr_from": PPR_FROM_SEASON}
     finally:
@@ -899,6 +1059,32 @@ def archive_stats(db: Path | None = None) -> dict:
               AND opponent_id IS NOT NULL AND team_id < opponent_id
         """, (MCFL_LEAGUE_ID,)).fetchone()[0]
 
+        # Which seasons have actually been decided.
+        #
+        # `final_standing` is ESPN's `rankCalculatedFinal`, and ESPN publishes
+        # it all year round: in November of a live season the league leader
+        # already sits at 1 after eleven of fourteen games. Counting it
+        # unconditionally hands out a title and a wooden spoon for a season
+        # whose playoffs have not been played, which is how the trophy cabinet
+        # ended up with one more trophy than the league has had finals.
+        #
+        # A completed Championship game is the signal. The fallback covers a
+        # database whose `playoff_round` has not been rebuilt yet - better to
+        # count a season from its playoffs having started than to empty the
+        # cabinet entirely.
+        has_round = any(r[1] == "playoff_round"
+                        for r in con.execute("PRAGMA table_info(team_weeks)"))
+        decided = {r[0] for r in con.execute("""
+            SELECT DISTINCT year FROM team_weeks
+            WHERE league_id = ? AND playoff_round = 'Championship'
+              AND outcome IN ('W','L','T')
+        """, (MCFL_LEAGUE_ID,))} if has_round else set()
+        if not decided:
+            decided = {r[0] for r in con.execute("""
+                SELECT DISTINCT year FROM team_weeks
+                WHERE league_id = ? AND is_playoff = 1 AND outcome IN ('W','L','T')
+            """, (MCFL_LEAGUE_ID,))}
+
         # Franchises are keyed on team_id, which survives the renames; the name
         # shown is the most recent one they used.
         franchises = [dict(r) for r in con.execute("""
@@ -910,15 +1096,20 @@ def archive_stats(db: Path | None = None) -> dict:
             sized AS (
                 SELECT year, COUNT(*) AS teams FROM teams
                 WHERE league_id = ? GROUP BY year
-            )
+            ),
+            done AS (SELECT value AS year FROM json_each(?))
             SELECT t.team_id,
                    l.team_name                                   AS name,
                    COUNT(*)                                      AS seasons,
                    SUM(t.wins)                                   AS wins,
                    SUM(t.losses)                                 AS losses,
                    SUM(t.ties)                                   AS ties,
-                   SUM(CASE WHEN t.final_standing = 1 THEN 1 ELSE 0 END)          AS titles,
-                   SUM(CASE WHEN t.final_standing = s.teams THEN 1 ELSE 0 END)    AS last_places,
+                   SUM(CASE WHEN t.final_standing = 1
+                             AND t.year IN (SELECT year FROM done)
+                            THEN 1 ELSE 0 END)                                    AS titles,
+                   SUM(CASE WHEN t.final_standing = s.teams
+                             AND t.year IN (SELECT year FROM done)
+                            THEN 1 ELSE 0 END)                                    AS last_places,
                    ROUND(SUM(t.points_for) * 1.0 /
                          NULLIF(SUM(t.wins + t.losses + t.ties), 0), 1)           AS ppg
             FROM teams t
@@ -926,7 +1117,8 @@ def archive_stats(db: Path | None = None) -> dict:
             JOIN sized  s ON s.year = t.year
             WHERE t.league_id = ? AND (t.wins + t.losses + t.ties) > 0
             GROUP BY t.team_id ORDER BY 1
-        """, (MCFL_LEAGUE_ID, MCFL_LEAGUE_ID, MCFL_LEAGUE_ID))]
+        """, (MCFL_LEAGUE_ID, MCFL_LEAGUE_ID, json.dumps(sorted(decided)),
+              MCFL_LEAGUE_ID))]
 
         for f in franchises:
             games = (f["wins"] or 0) + (f["losses"] or 0) + (f["ties"] or 0)
@@ -962,6 +1154,10 @@ def archive_stats(db: Path | None = None) -> dict:
             # collapsing every nameless team into one franchise.
             manager = manager_of(r.get("owner_name"), r["name"])
             r["manager"] = manager
+            # Whether this season's final has been played. The page folds
+            # these rows into all-time records itself, so it needs the same
+            # answer the aggregates above used.
+            r["decided"] = r["year"] in decided
             r["owner_key"] = manager or r["owner_id"] or f"team:{r['team_id']}"
             r["name"] = display_team(r["name"])
             r["division"] = DIVISION_NAMES.get(r.get("division_id"))

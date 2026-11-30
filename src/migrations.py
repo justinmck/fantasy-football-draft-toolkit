@@ -194,3 +194,30 @@ def add_team_owner(engine) -> dict:
                 conn.execute(text(f"ALTER TABLE teams ADD COLUMN {col} TEXT"))
                 added.append(col)
     return {"added": added}
+
+
+def add_playoff_tier(engine) -> dict:
+    """Add `playoff_tier` and `playoff_round` to `team_weeks`.
+
+    `playoff_tier` is ESPN's bracket label for a playoff game - WINNERS_BRACKET,
+    and the two consolation ladders. It arrives only with the `mMatchupScore`
+    view, which the pull did not ask for until this column existed, so every
+    row is NULL until that league-season is re-pulled. That is the right
+    failure: a game with no tier is reported as "Playoff" rather than being
+    named a final on a guess.
+
+    `playoff_round` is the name derived from it - Championship, Semifinal - and
+    is written by `ensure_playoff_rounds` in src/ask.py on every boot. It lives
+    on the table rather than in Python because McFL-Bot queries the database
+    directly and would otherwise call the 2020 final "week 16".
+    """
+    added = []
+    with engine.begin() as conn:
+        if not _table_exists(conn, "team_weeks"):
+            return {"added": added}
+        cols = _columns(conn, "team_weeks")
+        for col in ("playoff_tier", "playoff_round"):
+            if col not in cols:
+                conn.execute(text(f"ALTER TABLE team_weeks ADD COLUMN {col} TEXT"))
+                added.append(col)
+    return {"added": added}

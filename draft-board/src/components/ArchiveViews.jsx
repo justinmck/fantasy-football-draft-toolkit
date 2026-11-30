@@ -200,11 +200,13 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
 
   const inYears = (y) => years.length === 0 || years.includes(y);
 
-  // All-time records, recomputed for whatever window is selected.
-  const recordRows = useMemo(() => {
+  // One row per manager, folded from team-seasons. `keep` decides which
+  // seasons count, which is the whole difference between the two callers
+  // below.
+  const foldFranchises = (rows, keep) => {
     const agg = {};
-    for (const r of stats?.standings || []) {
-      // All-time means all-time.
+    for (const r of rows) {
+      if (!keep(r.year)) continue;
       const f = (agg[r.owner_key] ||= {
         _key: r.owner_key, team_id: r.team_id, name: r.franchise || r.name,
         seasons: 0, wins: 0, losses: 0, ties: 0, titles: 0, last_places: 0,
@@ -216,8 +218,11 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       f.ties += r.ties || 0;
       f.points_for += r.points_for || 0;
       f.games += (r.wins || 0) + (r.losses || 0) + (r.ties || 0);
-      if (r.final_standing === 1) f.titles += 1;
-      if (r.final_standing === r.league_size) f.last_places += 1;
+      // Only once the season's final has been played. ESPN's standing is
+      // live all year, so an unguarded count puts a trophy next to whoever
+      // happens to lead in November.
+      if (r.decided && r.final_standing === 1) f.titles += 1;
+      if (r.decided && r.final_standing === r.league_size) f.last_places += 1;
     }
     return Object.values(agg)
       .filter((f) => franchise === "all" || f.name === franchise)
@@ -228,7 +233,22 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         win_pct: f.games ? (f.wins + 0.5 * f.ties) / f.games : 0,
         ppg: f.games ? f.points_for / f.games : 0,
       }));
-  }, [stats, franchise, latestName]);
+  };
+
+  // The all-time table. All-time means all-time: it has no Seasons control
+  // and must not inherit one left behind by another view.
+  const recordRows = useMemo(
+    () => foldFranchises(stats?.standings || [], () => true),
+    [stats, franchise, latestName]);
+
+  // The same fold for the league-analysis charts, which do sit under a
+  // Seasons control. Separate rather than conditional, because the two
+  // genuinely want different numbers from the same rows: the charts moved
+  // when the window changed but the three franchise panels didn't, which
+  // read as the filter being broken.
+  const windowRows = useMemo(
+    () => foldFranchises(stats?.standings || [], inYears),
+    [stats, franchise, latestName, years]);
 
   // The live season, joined to its luck row. Sorted by what the scoring
   // deserved rather than by the standings, so the gap is the story.
@@ -355,7 +375,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
     ],
   };
 
-  const rows = { records: recordRows, seasons: seasonRows, league: recordRows,
+  const rows = { records: recordRows, seasons: seasonRows, league: windowRows,
                  draft: [], box: [], current: currentRows }[view];
   const windowLabel = years.length === 0
     ? `${allYears[allYears.length - 1]}–${allYears[0]}`
@@ -384,13 +404,15 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         )}
         {view === "box" && weekOptions.length > 0 && (
           <Dropdown
-            label="Week"
+            label="Week / round"
             options={weekOptions}
             selected={weeks}
             onChange={setWeeks}
             allLabel="All weeks"
             format={(w) => (w === "playoffs" ? "Playoffs"
-              : w === "regular" ? "Regular season" : `Week ${w}`)}
+              : w === "regular" ? "Regular season"
+              // A round carries its own name; only the numbers need one.
+              : typeof w === "number" ? `Week ${w}` : w)}
           />
         )}
         {view !== "league" && view !== "draft" && view !== "current" && (
@@ -410,7 +432,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
           {view === "draft" || view === "box"
             ? "live from the database"
             : view === "league"
-            ? `${recordRows.length} managers`
+            ? `${windowRows.length} managers`
             : `${rows.length} ${rows.length === 1 ? "row" : "rows"}`}
           {/* Only when it says something: next to "All seasons" the full range
               is just the same fact twice. */}
@@ -430,7 +452,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
           : view === "league" ? (
             <div className="grid gap-5">
               <ArchiveGraphs stats={{ ...stats, scoring: scoringRows }}
-                             franchises={recordRows} years={years} />
+                             franchises={windowRows} years={years} />
               {/* The decomposition sits under the league-wide shapes because it
                   explains them: the charts above show what happened, this
                   shows how much of it anyone chose. */}
@@ -460,10 +482,13 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
           ? "Luck is actual wins minus expected. A positive number means the standings " +
             "flatter them; a negative one means their scoring deserved better."
           : view === "box"
-          ? "Regular season and playoffs both. Filter by week, or by Playoffs to " +
-            "see every postseason game in the archive at once. Scores are ESPN's " +
-            "final figures for the week; from 2024 a playoff home team carries a " +
-            "three-point bonus, which the box score shows as its own line."
+          ? "Regular season and playoffs both. Filter by week, or by round — the " +
+            "final has been week 16 and week 17, so Championship is the only way " +
+            "to ask for all of them at once. Placement games are teams knocked out " +
+            "of the bracket playing for fifth; Consolation is everyone who missed " +
+            "it. Scores are ESPN's final figures for the week; from 2024 a playoff " +
+            "home team carries a three-point bonus, which the box score shows as " +
+            "its own line."
           : view === "draft"
           ? "Computed from every drafted pick on record. Hover a dot for the player."
           : <>{view !== "graphs" && "Click a column heading to sort. "}

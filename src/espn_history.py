@@ -226,6 +226,15 @@ def _team_weeks_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
     `outcome` uses ESPN's own vocabulary - W/L/T, plus U for a week that
     hasn't been played - so an in-progress season reads as unplayed rather
     than as a loss.
+
+    `playoff_tier` is ESPN's own bracket label and is the reason this asks for
+    `mMatchupScore` rather than `mMatchup`. The two views return the same
+    schedule, but only `mMatchupScore` carries `playoffTierType` - without it
+    a week-16 game between the champion and the team that finished eighth are
+    the same row, and the only way back to which was the final is guesswork
+    over the standings. Stored raw; `src/ask.py` is where it becomes the word
+    "Championship", because naming a round is a presentation choice and this
+    is a mirror of what ESPN said.
     """
     schedule = payload.get("schedule") or []
     settings = (payload.get("settings") or {}).get("scheduleSettings") or {}
@@ -240,6 +249,7 @@ def _team_weeks_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
             continue
         week = matchup.get("matchupPeriodId")
         home_outcome, away_outcome = WINNER_OUTCOME.get(matchup.get("winner"), ("U", "U"))
+        tier = matchup.get("playoffTierType")
         for side, opponent, outcome in ((home, away, home_outcome),
                                         (away, home, away_outcome)):
             rows.append({
@@ -252,6 +262,10 @@ def _team_weeks_frame(payload: dict, league_id: str, year: int) -> pd.DataFrame:
                 "opponent_score": opponent.get("totalPoints"),
                 "outcome": outcome,
                 "is_playoff": None if regular_weeks is None else int(week > regular_weeks),
+                # "NONE" is ESPN's value for a regular-season game. Kept as
+                # NULL so the column means "which bracket" and not "which
+                # bracket, or the string NONE".
+                "playoff_tier": tier if tier and tier != "NONE" else None,
             })
     return pd.DataFrame(rows)
 
@@ -329,7 +343,7 @@ def pull_season(creds: EspnCredentials, league_id: str, year: int) -> dict:
     # Both views in one request - ESPN accepts a repeated `view` parameter, and
     # the playoff boundary is useless without the schedule it applies to.
     team_weeks = _team_weeks_frame(
-        _get(creds, league_id, year, ["mMatchup", "mSettings"]), league_id, year)
+        _get(creds, league_id, year, ["mMatchupScore", "mSettings"]), league_id, year)
     return {"teams": teams, "drafts": drafts, "players_stats": players,
             "team_weeks": team_weeks}
 

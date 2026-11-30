@@ -175,7 +175,7 @@ function Detail({ game, state, scoringFrom }) {
     <div className="px-4 py-4">
       {state.data.is_playoff && (
         <p className="mb-3 text-[11.5px] uppercase tracking-[0.1em] text-accent-hover">
-          Playoff game
+          {game.round && game.round !== "Playoff" ? game.round : "Playoff game"}
         </p>
       )}
       <div className="grid gap-8 sm:grid-cols-2">
@@ -218,11 +218,13 @@ export default function BoxScores({ apiUrl, years, franchise, weeks, onWeekOptio
 
   // The week list is published upward for the filter bar, which sits above
   // this component. Taken from the log rather than assumed: the regular
-  // season has been 14, 15 and 16 weeks long across the archive.
+  // season has been 14, 15 and 16 weeks long across the archive, and which
+  // rounds exist depends on the season - the playoffs were two rounds until
+  // 2024 and are three now.
   useEffect(() => {
     if (!log?.games?.length || !onWeekOptions) return;
     const present = [...new Set(log.games.map((g) => g.week))].sort((a, b) => a - b);
-    onWeekOptions(["playoffs", "regular", ...present]);
+    onWeekOptions(["playoffs", "regular", ...(log.rounds || []), ...present]);
   }, [log, onWeekOptions]);
 
   const games = useMemo(() => {
@@ -235,9 +237,15 @@ export default function BoxScores({ apiUrl, years, franchise, weeks, onWeekOptio
     const nums = picked.filter((w) => typeof w === "number");
     const wantsPlayoff = picked.includes("playoffs");
     const wantsRegular = picked.includes("regular");
+    // Everything else in the list is a round name. Rounds cut across weeks on
+    // purpose: the final has been week 16 and week 17, so "Championship" is
+    // the only way to ask for all seventeen of them at once.
+    const rounds = picked.filter((w) => typeof w === "string"
+      && w !== "playoffs" && w !== "regular");
     const inWeeks = (g) => {
       if (!picked.length) return true;
       if (nums.length && !nums.includes(g.week)) return false;
+      if (rounds.length && !rounds.includes(g.round)) return false;
       if (wantsPlayoff && !wantsRegular && !g.is_playoff) return false;
       if (wantsRegular && !wantsPlayoff && g.is_playoff) return false;
       return true;
@@ -336,7 +344,7 @@ export default function BoxScores({ apiUrl, years, franchise, weeks, onWeekOptio
                 <span className="text-[11.5px] text-ink-faint">
                   {g.year} · Wk {g.week}
                   {g.is_playoff ? (
-                    <span className="ml-1.5 text-accent-hover">Playoff</span>
+                    <span className="ml-1.5 text-accent-hover">{g.round || "Playoff"}</span>
                   ) : null}
                 </span>
 

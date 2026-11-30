@@ -36,6 +36,7 @@ sys.path.insert(0, str(_REPO_ROOT))
 from src.db import engine  # noqa: E402
 from src.espn_draft import EspnCredentials, EspnAuthError  # noqa: E402
 from src.espn_history import available_seasons, pull_season, store_season  # noqa: E402
+from src.migrations import add_playoff_tier  # noqa: E402
 
 EARLIEST = 2009
 
@@ -66,6 +67,10 @@ def main() -> int:
     if not seasons:
         print(f"No seasons found for league {args.league_id} in {args.since}-{until}")
         return 1
+
+    # Before the first insert, not after: `store_season` appends with pandas,
+    # which fails outright if the frame carries a column the table lacks.
+    add_playoff_tier(engine)
 
     print(f"League {args.league_id}: {len(seasons)} seasons — {seasons[0]}-{seasons[-1]}")
     totals: dict[str, int] = {}

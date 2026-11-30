@@ -75,11 +75,18 @@ function LineChart({ points, breakAt, breakLabel, yLabel }) {
   );
 }
 
-/** Ranked horizontal bars. The label is the row, the bar is the comparison. */
-function BarRows({ rows, format, max, zeroNote }) {
+/**
+ * Ranked horizontal bars. The label is the row, the bar is the comparison.
+ *
+ * Zero rows are dropped by default, because a list of everyone who has never
+ * won a title is not a chart. Where zero is a real measurement rather than an
+ * absence - a win percentage of .000 - the caller turns that off, or the
+ * franchise silently disappears from its own league.
+ */
+function BarRows({ rows, format, max, zeroNote, dropZero = true }) {
   if (!rows?.length) return null;
   const top = Math.max(max ?? Math.max(...rows.map((r) => r.value)), 1);
-  const shown = rows.filter((r) => r.value > 0);
+  const shown = dropZero ? rows.filter((r) => r.value > 0) : rows;
   return (
     <div className="divide-y divide-line/40">
       {(shown.length ? shown : rows).map((r) => (
@@ -115,12 +122,17 @@ function BarRows({ rows, format, max, zeroNote }) {
  * both second, and neither is pushed down to third - the alternative is
  * picking one on alphabetical order and calling it a ranking.
  */
-function Podium({ rows, format }) {
-  const ranked = rows.filter((r) => r.value > 0);
-  if (ranked.length < 3) return null;
+function Podium({ rows, format, max, dropZero = true }) {
+  const ranked = dropZero ? rows.filter((r) => r.value > 0) : rows;
 
   // Distinct values, so a tie does not consume two of the three places.
   const places = [...new Set(ranked.map((r) => r.value))].slice(0, 3);
+  // Fewer than three places is not a podium - two blocks and a gap reads as a
+  // rendering fault. A narrow enough season filter can produce it, so fall
+  // back to the bars rather than to an empty panel.
+  if (places.length < 3) {
+    return <BarRows rows={ranked} format={format} max={max} dropZero={dropZero} />;
+  }
   const top = places.map((v) => ranked.filter((r) => r.value === v));
   const rest = ranked.filter((r) => !places.includes(r.value));
 
@@ -174,8 +186,8 @@ function Podium({ rows, format }) {
 
       {rest.length > 0 && (
         <div className="mt-4 border-t border-line pt-2">
-          <BarRows rows={rest} format={format}
-                   max={Math.max(...ranked.map((r) => r.value), 1)} />
+          <BarRows rows={rest} format={format} dropZero={dropZero}
+                   max={max ?? Math.max(...ranked.map((r) => r.value), 1)} />
         </div>
       )}
     </div>
@@ -252,13 +264,16 @@ export default function ArchiveGraphs({ stats, franchises, years }) {
           blurb="Franchises with at least three seasons, grouped by manager so a rename or a
                  move between team slots doesn't split a record in two."
         >
-          <BarRows rows={byWin} max={Math.max(...byWin.map((r) => r.value), 0.6)}
-                   format={(v) => v.toFixed(3).replace(/^0/, "")} />
+          {/* .000 is a record, not a blank, so zero rows stay. */}
+          <Podium rows={byWin} dropZero={false}
+                  max={Math.max(...byWin.map((r) => r.value), 0.6)}
+                  format={(v) => v.toFixed(3).replace(/^0/, "")} />
         </Panel>
 
         <Panel
           title="Championships"
-          blurb="Regular-season first-place finishes across the archive."
+          blurb="Titles won. The champion is whoever wins the final, which in most
+                 years is not the team that finished first in the regular season."
           footnote="Managers level on titles share a place rather than being separated by
                     something that isn't titles."
         >
