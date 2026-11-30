@@ -35,11 +35,14 @@ const SORTS = {
 /** One team's half of a box score. */
 function Lineup({ side }) {
   const [showBench, setShowBench] = useState(false);
-  // The starters must add up to the scoreboard. When they do not, something is
-  // wrong with the data and saying so is better than printing a total that
-  // silently disagrees with the score above it.
-  const mismatch = side.score != null
-    && Math.abs((side.starters_total || 0) - side.score) > 0.05;
+  // The scoreboard can exceed the lineup, and there is a reason rather than a
+  // fault: from 2024 the home team carries three points into a playoff game.
+  // ESPN puts that in the team total only, so the starters genuinely add up
+  // to three less. Shown as the line item it is.
+  const bonus = side.bonus || 0;
+  // Anything else is a disagreement worth admitting to rather than papering
+  // over - none exists in the archive today, but a bad pull would make one.
+  const unexplained = bonus < -0.05;
 
   return (
     <div className="min-w-0">
@@ -78,9 +81,25 @@ function Lineup({ side }) {
         </tbody>
       </table>
 
-      {mismatch && (
-        <p className="mt-1 text-[11px] text-bad">
-          Starters add to {fmt1(side.starters_total)}, scoreboard says {fmt1(side.score)}.
+      {bonus > 0.05 && (
+        <table className="w-full">
+          <tbody>
+            <tr>
+              <td className="w-12" />
+              <td className="py-1 text-[11.5px] text-accent-hover">
+                Home-field bonus
+              </td>
+              <td className="w-14 py-1 text-right text-[12.5px] tabular-nums
+                text-accent-hover">+{pts(bonus)}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+
+      {unexplained && (
+        <p className="mt-1 text-[11px] text-ink-faint">
+          Starters add to {fmt1(side.starters_total)}; the scoreboard says
+          {" "}{fmt1(side.score)}.
         </p>
       )}
 
@@ -150,14 +169,32 @@ function Detail({ game, state, scoringFrom }) {
   }
   if (!state?.data) return null;
 
+  const bonused = state.data.teams.find((t) => (t.bonus || 0) > 0.05);
+
   return (
-    <div className="grid gap-8 px-4 py-4 sm:grid-cols-2">
-      {state.data.teams.map((side) => <Lineup key={side.team_id} side={side} />)}
+    <div className="px-4 py-4">
+      {state.data.is_playoff && (
+        <p className="mb-3 text-[11.5px] uppercase tracking-[0.1em] text-accent-hover">
+          Playoff game
+        </p>
+      )}
+      <div className="grid gap-8 sm:grid-cols-2">
+        {state.data.teams.map((side) => <Lineup key={side.team_id} side={side} />)}
+      </div>
+      {bonused && (
+        <p className="mt-4 border-t border-line pt-2 text-[11.5px] text-ink-faint">
+          {bonused.manager} was at home. The league has awarded the home team
+          {" "}{pts(bonused.bonus)} points in the playoffs since 2024, and ESPN
+          counts it in the team score rather than in any player's line — so the
+          starters above add up to {pts(bonused.bonus)} less than the
+          scoreboard.
+        </p>
+      )}
     </div>
   );
 }
 
-export default function BoxScores({ apiUrl, years, franchise }) {
+export default function BoxScores({ apiUrl, years, franchise, weeks, onWeekOptions }) {
   const [log, setLog] = useState(null);
   const [failed, setFailed] = useState(false);
   const [openId, setOpenId] = useState(null);
@@ -177,23 +214,46 @@ export default function BoxScores({ apiUrl, years, franchise }) {
   }, [apiUrl]);
 
   // Changing the filters should not leave a row open somewhere off-screen.
-  useEffect(() => { setOpenId(null); setLimit(150); }, [years, franchise, sort]);
+  useEffect(() => { setOpenId(null); setLimit(150); }, [years, franchise, weeks, sort]);
+
+  // The week list is published upward for the filter bar, which sits above
+  // this component. Taken from the log rather than assumed: the regular
+  // season has been 14, 15 and 16 weeks long across the archive.
+  useEffect(() => {
+    if (!log?.games?.length || !onWeekOptions) return;
+    const present = [...new Set(log.games.map((g) => g.week))].sort((a, b) => a - b);
+    onWeekOptions(["playoffs", "regular", ...present]);
+  }, [log, onWeekOptions]);
 
   const games = useMemo(() => {
     const all = log?.games || [];
     const inYears = (y) => !years?.length || years.includes(y);
+    // "Playoffs" and "Regular season" sit in the same list as the numbers and
+    // combine with them: Playoffs + Week 15 means playoff week 15, in every
+    // season that had one.
+    const picked = weeks || [];
+    const nums = picked.filter((w) => typeof w === "number");
+    const wantsPlayoff = picked.includes("playoffs");
+    const wantsRegular = picked.includes("regular");
+    const inWeeks = (g) => {
+      if (!picked.length) return true;
+      if (nums.length && !nums.includes(g.week)) return false;
+      if (wantsPlayoff && !wantsRegular && !g.is_playoff) return false;
+      if (wantsRegular && !wantsPlayoff && g.is_playoff) return false;
+      return true;
+    };
     const mine = (g) => franchise === "all" || !franchise
       || g.home_manager === franchise || g.away_manager === franchise;
     const dir = sort.dir === "desc" ? -1 : 1;
     const value = SORTS[sort.key].value;
-    return all.filter((g) => inYears(g.year) && mine(g))
+    return all.filter((g) => inYears(g.year) && inWeeks(g) && mine(g))
       .sort((a, b) => {
         const d = (value(a) - value(b)) * dir;
         // Ties fall back to the calendar, so a sort by margin does not
         // scramble games that were decided by the same amount.
         return d || (b.year * 100 + b.week) - (a.year * 100 + a.week);
       });
-  }, [log, years, franchise, sort]);
+  }, [log, years, franchise, weeks, sort]);
 
   // Fetch once per game, whoever asks first. Hovering a row starts it, so by
   // the time the click lands the lineups are usually already here - the
@@ -271,12 +331,12 @@ export default function BoxScores({ apiUrl, years, franchise }) {
                 className="grid w-full items-center gap-3 px-1 py-2.5 text-left
                   transition-colors hover:bg-surface-hover"
                 style={{ gridTemplateColumns:
-                  "minmax(5.5rem,auto) minmax(0,1fr) minmax(4.5rem,auto) 1.25rem" }}
+                  "minmax(7.5rem,auto) minmax(0,1fr) minmax(4.5rem,auto) 1.25rem" }}
               >
                 <span className="text-[11.5px] text-ink-faint">
                   {g.year} · Wk {g.week}
                   {g.is_playoff ? (
-                    <span className="ml-1.5 text-accent-hover">PO</span>
+                    <span className="ml-1.5 text-accent-hover">Playoff</span>
                   ) : null}
                 </span>
 

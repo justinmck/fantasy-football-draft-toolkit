@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
 import ArchiveGraphs from "./ArchiveGraphs";
+import Dropdown from "./Dropdown";
 import BoxScores from "./BoxScores";
 import DraftAnalysis from "./DraftAnalysis";
 import SkillAnalysis from "./SkillAnalysis";
@@ -39,98 +40,6 @@ const Spark = ({ value, max }) => (
   </span>
 );
 
-/**
- * A checkbox dropdown. Replaces the free-text search box: picking seasons is
- * the filter people actually want, and typing a team name was a worse way of
- * doing what the franchise select already does.
- *
- * Empty selection means "everything" rather than "nothing" - it is the state
- * the control opens in, and a table showing zero rows on first paint would
- * read as broken.
- */
-function Dropdown({ label, options, selected, onChange, allLabel, format = String,
-                   multi = true }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", (e) => e.key === "Escape" && setOpen(false));
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
-
-  const toggle = (opt) => {
-    if (!multi) { onChange([opt]); setOpen(false); return; }
-    onChange(selected.includes(opt)
-      ? selected.filter((o) => o !== opt)
-      : [...selected, opt]);
-  };
-
-  const summary = selected.length === 0 || (multi && selected.length === options.length)
-    ? allLabel
-    : selected.length === 1
-      ? format(selected[0])
-      : `${selected.length} selected`;
-
-  return (
-    <div className="relative" ref={ref}>
-      <span className="mb-1 block text-[10.5px] uppercase tracking-[0.08em] text-ink-faint">
-        {label}
-      </span>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={`flex h-9 min-w-[12rem] items-center justify-between gap-3 border px-3
-          text-[13px] text-ink transition-colors ${
-            open ? "border-accent bg-surface-raised" : "border-line bg-surface hover:border-accent/50"}`}
-      >
-        <span className="truncate">{summary}</span>
-        <ChevronDown size={14}
-                     className={`shrink-0 text-ink-faint transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <div className="absolute z-30 mt-1 max-h-72 w-full min-w-[12rem] overflow-y-auto
-          scroll-slim border border-accent/40 bg-surface-panel shadow-2xl shadow-black/60">
-          <button
-            type="button"
-            onClick={() => { onChange([]); if (!multi) setOpen(false); }}
-            className="flex w-full items-center gap-2.5 border-b border-line px-3 py-2.5
-              text-left text-[12.5px] uppercase tracking-[0.06em] text-ink-faint
-              hover:bg-surface-hover hover:text-ink"
-          >
-            <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border
-              ${selected.length === 0 ? "border-accent bg-accent/25" : "border-line"}`}>
-              {selected.length === 0 && <Check size={10} className="text-accent" />}
-            </span>
-            {allLabel}
-          </button>
-          {options.map((opt) => {
-            const on = selected.includes(opt);
-            return (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => toggle(opt)}
-                className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[13px]
-                  tabular-nums transition-colors hover:bg-surface-hover
-                  ${on ? "text-ink" : "text-ink-muted hover:text-ink"}`}
-              >
-                <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border
-                  ${on ? "border-accent bg-accent/25" : "border-line"}`}>
-                  {on && <Check size={10} className="text-accent" />}
-                </span>
-                <span className="truncate">{format(opt)}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
 
 function SortableTable({ columns, rows, sort, onSort }) {
   const sorted = useMemo(() => {
@@ -253,6 +162,11 @@ export const VIEWS = {
 
 export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
   const [years, setYears] = useState([]);          // empty = every season
+  // Box scores only. The week list comes up from the game log rather than
+  // being hardcoded 1-17: the regular season has been 14, 15 and 16 weeks
+  // long in different years, and the playoffs move with it.
+  const [weeks, setWeeks] = useState([]);
+  const [weekOptions, setWeekOptions] = useState([]);
   const [franchise, setFranchise] = useState("all");
   const [sort, setSort] = useState(VIEWS[view].sort);
 
@@ -365,6 +279,10 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         sortValue: (r) => r.win_pct },
       { key: "points_for", label: "Points for", right: true,
         render: (r) => fmtNum(r.points_for) },
+      // Points against is half of what luck means here: a team can be below
+      // .500 on scoring that would have won most other schedules.
+      { key: "points_against", label: "Points against", right: true,
+        render: (r) => fmtNum(r.points_against) },
       { key: "expected", label: "Expected wins", right: true, strong: true,
         render: (r) => (r.expected == null ? "—" : r.expected.toFixed(1)) },
       { key: "luck", label: "Luck", right: true,
@@ -464,6 +382,17 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             allLabel="All seasons"
           />
         )}
+        {view === "box" && weekOptions.length > 0 && (
+          <Dropdown
+            label="Week"
+            options={weekOptions}
+            selected={weeks}
+            onChange={setWeeks}
+            allLabel="All weeks"
+            format={(w) => (w === "playoffs" ? "Playoffs"
+              : w === "regular" ? "Regular season" : `Week ${w}`)}
+          />
+        )}
         {view !== "league" && view !== "draft" && view !== "current" && (
           // Single-select, same control: a native <select> renders its popup in
           // the OS's own styling, which on macOS is a white menu dropped on top
@@ -495,7 +424,8 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
       <div className="mt-4">
         {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
           : view === "box" ? (
-            <BoxScores apiUrl={apiUrl} years={years} franchise={franchise} />
+            <BoxScores apiUrl={apiUrl} years={years} franchise={franchise}
+                       weeks={weeks} onWeekOptions={setWeekOptions} />
           )
           : view === "league" ? (
             <div className="grid gap-5">
@@ -530,8 +460,10 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
           ? "Luck is actual wins minus expected. A positive number means the standings " +
             "flatter them; a negative one means their scoring deserved better."
           : view === "box"
-          ? "Regular season and playoffs both, with playoff games marked PO. " +
-            "Scores are ESPN's final figures for the week."
+          ? "Regular season and playoffs both. Filter by week, or by Playoffs to " +
+            "see every postseason game in the archive at once. Scores are ESPN's " +
+            "final figures for the week; from 2024 a playoff home team carries a " +
+            "three-point bonus, which the box score shows as its own line."
           : view === "draft"
           ? "Computed from every drafted pick on record. Hover a dot for the player."
           : <>{view !== "graphs" && "Click a column heading to sort. "}

@@ -786,6 +786,16 @@ def box_score(year: int, week: int, team_id: int, db: Path | None = None) -> dic
                 # total that does not add up.
                 "starters_total": round(sum(e["points"] or 0 for e in starters), 1),
                 "bench_total": round(sum(e["points"] or 0 for e in bench), 1),
+                # The scoreboard can legitimately exceed the lineup. From 2024
+                # this league awards the home team three points in the
+                # playoffs (`playoffHomeTeamBonus` in ESPN's settings, 0
+                # before), and ESPN reports it only in the team total - its own
+                # `pointsByScoringPeriod` shows the lineup figure. Every
+                # mismatch in the archive is exactly this: 40 team-weeks, all
+                # playoff home teams in 2024-25, all exactly +3, and 1,254 of
+                # 1,254 regular-season games agreeing to the point.
+                "bonus": round((score or 0)
+                               - sum(e["points"] or 0 for e in starters), 1),
                 "starters": starters,
                 "bench": bench,
             })

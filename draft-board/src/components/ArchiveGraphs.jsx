@@ -103,6 +103,79 @@ function BarRows({ rows, format, max, zeroNote }) {
   );
 }
 
+/**
+ * The top three on a podium, the rest as bars underneath.
+ *
+ * A ranked bar chart is the right shape for "who has won most" but the wrong
+ * shape for a trophy cabinet: the winner looks like the top row of a table.
+ * Three blocks and a step up to the middle says the same numbers in the
+ * language the subject is actually in.
+ *
+ * Ties share a place and share a height. Two managers on three titles are
+ * both second, and neither is pushed down to third - the alternative is
+ * picking one on alphabetical order and calling it a ranking.
+ */
+function Podium({ rows, format }) {
+  const ranked = rows.filter((r) => r.value > 0);
+  if (ranked.length < 3) return null;
+
+  // Distinct values, so a tie does not consume two of the three places.
+  const places = [...new Set(ranked.map((r) => r.value))].slice(0, 3);
+  const top = places.map((v) => ranked.filter((r) => r.value === v));
+  const rest = ranked.filter((r) => !places.includes(r.value));
+
+  // Second, first, third - the order they stand in, not the order they rank.
+  const order = [1, 0, 2];
+  // Indexed by place, not by position on the page. Writing these in the order
+  // they are drawn put the winner on the short block.
+  const HEIGHT = ["h-28", "h-20", "h-14"];
+  const TONE = [
+    "bg-accent/45 border-accent/70",
+    "bg-accent/30 border-accent/50",
+    "bg-accent/20 border-accent/40",
+  ];
+
+  return (
+    <div>
+      <div className="grid grid-cols-3 items-end gap-2 sm:gap-3">
+        {order.map((place) => {
+          const group = top[place];
+          if (!group) return <div key={place} />;
+          return (
+            <div key={place} className="flex flex-col items-center">
+              <span className="mb-1 text-[13px] font-semibold tabular-nums text-ink">
+                {format(group[0].value)}
+              </span>
+              <div className="mb-1.5 flex min-h-[2.5rem] flex-col items-center justify-end gap-0.5">
+                {group.map((r) => (
+                  <span key={r.label}
+                        className="max-w-full truncate text-center text-[12.5px] text-ink"
+                        title={r.label}>
+                    {r.label}
+                  </span>
+                ))}
+              </div>
+              <div className={`flex w-full items-start justify-center border-t
+                ${HEIGHT[place]} ${TONE[place]}`}>
+                <span className="mt-1.5 font-serif text-[15px] text-ink/80">
+                  {place + 1}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {rest.length > 0 && (
+        <div className="mt-4 border-t border-line pt-2">
+          <BarRows rows={rest} format={format}
+                   max={Math.max(...ranked.map((r) => r.value), 1)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 const Panel = ({ title, blurb, children, footnote }) => (
   <section className="border border-line bg-surface-panel p-5">
     <h3 className="font-serif text-[18px] text-ink">{title}</h3>
@@ -180,9 +253,14 @@ export default function ArchiveGraphs({ stats, franchises, years }) {
         <Panel
           title="Championships"
           blurb="Regular-season first-place finishes across the archive."
+          footnote="Managers level on titles share a place rather than being separated by
+                    something that isn't titles."
         >
-          <BarRows rows={byTitles} format={(v) => String(v)}
-                   zeroNote="No titles recorded for the selected seasons." />
+          {byTitles.some((r) => r.value > 0)
+            ? <Podium rows={byTitles} format={(v) => String(v)} />
+            : <p className="py-3 text-[12.5px] text-ink-faint">
+                No titles recorded for the selected seasons.
+              </p>}
         </Panel>
       </div>
 
