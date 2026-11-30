@@ -134,6 +134,7 @@ function Podium({ rows, format }) {
     "bg-accent/30 border-accent/50",
     "bg-accent/20 border-accent/40",
   ];
+  const ORDINAL = ["1st", "2nd", "3rd"];
 
   return (
     <div>
@@ -143,10 +144,12 @@ function Podium({ rows, format }) {
           if (!group) return <div key={place} />;
           return (
             <div key={place} className="flex flex-col items-center">
-              <span className="mb-1 text-[13px] font-semibold tabular-nums text-ink">
-                {format(group[0].value)}
-              </span>
-              <div className="mb-1.5 flex min-h-[2.5rem] flex-col items-center justify-end gap-0.5">
+              {/* Names above, the count inside. Both a count and a rank
+                  printed as bare numerals put "3" above a block marked 2 and
+                  "2" above a block marked 3, which reads as a mistake - so
+                  the rank is spelled as an ordinal and only one number on
+                  each column is a number. */}
+              <div className="mb-1.5 flex min-h-[2.75rem] flex-col items-center justify-end gap-0.5">
                 {group.map((r) => (
                   <span key={r.label}
                         className="max-w-full truncate text-center text-[12.5px] text-ink"
@@ -155,10 +158,13 @@ function Podium({ rows, format }) {
                   </span>
                 ))}
               </div>
-              <div className={`flex w-full items-start justify-center border-t
-                ${HEIGHT[place]} ${TONE[place]}`}>
-                <span className="mt-1.5 font-serif text-[15px] text-ink/80">
-                  {place + 1}
+              <div className={`flex w-full flex-col items-center justify-between border-t
+                py-1.5 ${HEIGHT[place]} ${TONE[place]}`}>
+                <span className="font-serif text-[20px] leading-none text-ink">
+                  {format(group[0].value)}
+                </span>
+                <span className="text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+                  {ORDINAL[place]}
                 </span>
               </div>
             </div>
