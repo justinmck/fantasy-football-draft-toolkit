@@ -74,9 +74,12 @@ function Champions({ rows }) {
               {c.year}
             </span>
             <span className="min-w-0 text-[13px]">
+              {/* The manager goes in brackets rather than after a separator:
+                  "Husky Express · Kristin beat Luke's Cool Guys" reads as
+                  Kristin having beaten them, which is the wrong subject. */}
               <span className="font-semibold text-ink">{c.team}</span>
               {c.manager && (
-                <span className="text-ink-faint"> · {c.manager}</span>
+                <span className="text-ink-faint"> ({c.manager})</span>
               )}
               <span className="text-ink-faint"> beat </span>
               <span className="text-ink-muted">{c.runner_up}</span>
