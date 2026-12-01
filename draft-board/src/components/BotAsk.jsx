@@ -431,7 +431,12 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
             archive" over "Eighteen seasons of league history" was the same
             fact a third time, and it pushed the only thing anyone came for
             most of the way down the screen. The card is the page. */}
-        <section className="border-t-[3px] border-accent bg-paper p-6">
+        {/* Its own edge, not a rule across the top. A 3px accent bar on a
+            light card puts the brightest and the darkest things on the page
+            along one line, which is the harshest edge available - and a drop
+            shadow is no help here, since a black shadow on a near-black page
+            is invisible. The border is the whole treatment. */}
+        <section className="border border-paper-edge bg-paper p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-serif text-[20px] text-paper-ink">McFL Stat-Bot 🤖</h3>
             <span className="text-[11.5px] text-paper-faint">

@@ -37,34 +37,31 @@ const pts = (v) => (v == null ? "\u2014"
   : Number.isInteger(v) ? String(v) : Number(v).toFixed(1));
 
 /**
- * The roll of champions, newest first.
+ * The roll of champions, newest first. Its own view.
  *
- * The table above counts titles; this says whose they were. A column reading
- * "4" is a fact about a manager, but a league remembers the games - so each
- * row is the final itself: the team as it was named that season, who it beat,
- * and the score.
+ * The all-time table counts titles; this says whose they were. A column
+ * reading "4" is a fact about a manager, but a league remembers the games -
+ * so each row is the final itself: the team as it was named that season, who
+ * it beat, and the score.
  *
  * Teams, not managers, because that is what a title is won under. Several
  * people have run four or five team names across the archive and the trophy
  * belongs to the one that was on the roster that December.
+ *
+ * No heading of its own: the view supplies the title and the blurb, the same
+ * as every other table here.
  */
 function Champions({ rows }) {
-  if (!rows?.length) return null;
+  if (!rows?.length) {
+    return (
+      <p className="text-[13px] text-ink-faint">
+        No finals on record yet.
+      </p>
+    );
+  }
   return (
-    <section className="mt-10 border-t border-line pt-8">
-      <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
-        The roll
-      </p>
-      <h3 className="mt-2 font-serif text-[26px] leading-tight text-ink">
-        Every champion
-      </h3>
-      <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-ink-muted">
-        Won on the field, not in the standings: the winner of each season's
-        final. In most years that is not the team that finished first in the
-        regular season.
-      </p>
-
-      <div className="mt-5 border-t border-line">
+    <section>
+      <div className="border-t border-line">
         {rows.map((c) => (
           <div key={c.year}
                className="grid items-baseline gap-3 border-b border-line py-2.5"
@@ -189,6 +186,13 @@ export const VIEWS = {
     blurb: "Every manager's combined regular-season record, across every team name and " +
            "every ESPN account they have run. Sorted by seasons played.",
     sort: { key: "seasons", dir: "desc" },
+  },
+  champions: {
+    nav: "Champions",
+    title: "Every champion",
+    blurb: "Won on the field, not in the standings: the winner of each season's final. " +
+           "In most years that is not the team that finished first in the regular season.",
+    sort: { key: "year", dir: "desc" },
   },
   seasons: {
     nav: "Seasons",
@@ -455,7 +459,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
         {VIEWS[view].blurb}
       </p>
 
-      {view !== "current" && (
+      {view !== "current" && view !== "champions" && (
       <div className="mt-5 flex flex-wrap items-end gap-4 border border-line bg-surface-panel p-4">
         {view !== "records" && view !== "current" && (
           <Dropdown
@@ -509,6 +513,7 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
 
       <div className="mt-4">
         {view === "draft" ? <DraftAnalysis apiUrl={apiUrl} years={years} />
+          : view === "champions" ? <Champions rows={stats.champions} />
           : view === "box" ? (
             <BoxScores apiUrl={apiUrl} years={years} franchise={franchise}
                        weeks={weeks} onWeekOptions={setWeekOptions} />
@@ -539,13 +544,15 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             </div>
           )
           : <SortableTable columns={COLUMNS[view]} rows={rows} sort={sort} onSort={onSort} />}
-        {/* Under the all-time table, because it is the same question answered
-            the other way round: that counts titles, this names them. */}
-        {view === "records" && <Champions rows={stats.champions} />}
+
       </div>
 
       <p className="mt-3 text-[11.5px] text-ink-faint">
-        {view === "current"
+        {view === "champions"
+          ? "One row per season. A season appears once its final has been played, " +
+            "so the season in progress is absent rather than being awarded to " +
+            "whoever currently leads."
+          : view === "current"
           ? "Luck is actual wins minus expected. A positive number means the standings " +
             "flatter them; a negative one means their scoring deserved better."
           : view === "box"

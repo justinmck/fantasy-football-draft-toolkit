@@ -70,19 +70,27 @@ export default {
         // A light surface needs its own ink ladder; the dark one is unusable
         // on it. Same method as above - composited, not eyeballed - and the
         // ratios are against `paper.DEFAULT`:
-        //   ink 14.3:1, muted 7.1:1, faint 4.8:1, all clearing AA.
-        // `line` is 3.4:1, which is the threshold for a control boundary
-        // rather than for text. The accent is deliberately absent as *text*
-        // here: #2563eb on parchment is 4.2:1 and fails. It stays a fill,
-        // where white on it is 5.2:1.
+        //   ink 12.6:1, muted 7.1:1, faint 5.2:1, all clearing AA.
+        // `line` is 3.5:1, the threshold for a control boundary rather than
+        // for text. The accent is deliberately absent as *text* here:
+        // #2563eb on parchment is 3.8:1 and fails. It stays a fill, where
+        // white on it is 5.2:1.
+        //
+        // The parchment was lighter to begin with and read as glare rather
+        // than as paper. It is a shade deeper now, and the ink went down with
+        // it so nothing lost contrast in the move. The card is defined by its
+        // own edge rather than by a rule across the top - a 3px accent bar on
+        // a light card is the brightest and the darkest thing on the page
+        // meeting along one line, which is the harshest edge available.
         paper: {
-          DEFAULT: "#f1e7d6",   // the card
-          field: "#fffcf5",     // the input, lifted off the card
-          hover: "#e7dac4",
-          line: "#8f7a57",
-          ink: "#1c1917",
-          muted: "#504a43",
-          faint: "#6b635a",
+          DEFAULT: "#e6dcc9",   // the card
+          field: "#f3ece0",     // the input, lifted off the card
+          hover: "#dad0ba",
+          edge: "#cfc0a4",      // the card's own border
+          line: "#857051",      // control boundaries on paper
+          ink: "#1f1b16",
+          muted: "#4a443c",
+          faint: "#5f574d",
         },
         good: "#34d399",
         bad: "#f87171",
