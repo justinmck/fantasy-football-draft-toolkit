@@ -16,7 +16,44 @@
 # than in CI with the cookies copied into a secret store. The cost of that
 # choice is that the laptop has to be awake; `launchctl` will run a missed job
 # when it next is.
+#
+# And that is exactly how the first scheduled run failed. launchd fired the
+# missed 06:00 job the moment the laptop woke at 06:23, before Wi-Fi had
+# re-associated. Every ESPN request failed, `available_seasons` reported that
+# the league had no seasons, and the script exited 1 having shipped nothing -
+# leaving the site a week stale with the only evidence a one-line log nobody
+# reads. Hence the two things below: wait for the network before starting, and
+# say so out loud when the refresh does not happen.
 set -euo pipefail
+
+log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
+# Shout, rather than fail quietly. A refresh that did not happen is invisible
+# until someone notices the archive is a week behind, which is a bad way to
+# find out.
+notify() {
+  log "FAILED: $*"
+  osascript -e "display notification \"$1\" with title \"McFL refresh failed\"" \
+    >/dev/null 2>&1 || true
+}
+trap 'notify "Exited unexpectedly - see data/refresh.log"' ERR
+
+# A woken laptop has an interface before it has a route. Nothing here works
+# without ESPN, so wait for ESPN specifically rather than for a ping: any HTTP
+# response at all proves the path is open, including the 401 an unauthenticated
+# probe earns.
+wait_for_network() {
+  local host="lm-api-reads.fantasy.espn.com" waited=0
+  while (( waited < 600 )); do
+    if curl -s -o /dev/null --max-time 10 "https://$host/" 2>/dev/null; then
+      (( waited > 0 )) && log "network up after ${waited}s"
+      return 0
+    fi
+    sleep 15
+    waited=$(( waited + 15 ))
+  done
+  return 1
+}
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
@@ -35,6 +72,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if ! wait_for_network; then
+  notify "No route to ESPN after 10 minutes - the archive is unchanged."
+  exit 1
+fi
+
 # The season in progress, taken from the data rather than from the clock: a
 # calendar year is not a fantasy season, and in January the answer is still
 # last autumn.
@@ -49,17 +91,35 @@ PY
 )"
 fi
 
-echo "=== refresh from $SINCE ==="
-"$PY" notebooks/backfill_history.py  --since "$SINCE"
-"$PY" notebooks/pull_rosters.py      --since "$SINCE"
-"$PY" notebooks/pull_player_weeks.py --since "$SINCE"
+log "=== refresh from $SINCE ==="
+
+# Three attempts, widely spaced. The failure this guards against is a network
+# that is up but not yet usable, or an ESPN blip - both of which are over in
+# minutes. A fourth attempt would not be telling us anything new.
+pull() {
+  "$PY" notebooks/backfill_history.py  --since "$SINCE" \
+    && "$PY" notebooks/pull_rosters.py      --since "$SINCE" \
+    && "$PY" notebooks/pull_player_weeks.py --since "$SINCE"
+}
+
+for attempt in 1 2 3; do
+  if pull; then
+    break
+  fi
+  if (( attempt == 3 )); then
+    notify "ESPN pull failed three times - the archive is unchanged."
+    exit 1
+  fi
+  log "pull attempt $attempt failed; retrying in 120s"
+  sleep 120
+done
 
 # The derived tables the bot reads are rebuilt on boot by `src/ask.py`
 # (`ensure_team_managers`, `ensure_team_luck`), so shipping the file and
 # restarting is enough - there is no separate recompute step to forget.
 
 if [[ "$SHIP" -eq 0 ]]; then
-  echo "=== local only, not shipped ==="
+  log "=== local only, not shipped ==="
   exit 0
 fi
 
@@ -77,7 +137,7 @@ con = sqlite3.connect(src)
 con.execute('VACUUM INTO ?', (dst,))
 con.close()
 " "$DB" "$OUT"
-echo "=== shipping $(du -h "$OUT" | cut -f1) to $APP ==="
+log "=== shipping $(du -h "$OUT" | cut -f1) to $APP ==="
 
 # Uploaded beside the live file and moved into place, rather than written over
 # it: a half-uploaded SQLite file that the app reopens is a corrupt archive,
@@ -94,4 +154,4 @@ echo "=== shipping $(du -h "$OUT" | cut -f1) to $APP ==="
 "$FLY" ssh console -a "$APP" -C "sh -c 'chown 10001:10001 /data/fantasy_data.db.new && chmod 644 /data/fantasy_data.db.new && mv /data/fantasy_data.db.new /data/fantasy_data.db'"
 "$FLY" apps restart "$APP"  # positional: `apps restart` takes no -a
 
-echo "=== done ==="
+log "=== done ==="
