@@ -399,7 +399,7 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
       </header>
 
       <nav className="border-b border-line bg-surface-sunken">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-1
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-5 gap-y-1
           px-5 py-3">
           <button onClick={() => setView("ask")}
                   className={`text-[13px] transition-colors ${
@@ -414,13 +414,12 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
               {v.nav}
             </button>
           ))}
-          {/* lg, not sm: six nav items plus this line overflow a 4xl container
-              below about 1024px, and a flex-wrap drops it onto a second row
-              where it reads as an orphan rather than as the end of the rule. */}
-          <span className="ml-auto hidden text-[10.5px] uppercase tracking-[0.13em]
-            text-ink-faint lg:inline">
-            The Historical Archive · 2009–2026
-          </span>
+          {/* The date range used to sit here, pushed right. Seven nav items
+              and it no longer fits a 4xl container at any window width - the
+              row wraps and the last tab is orphaned on a second line beside
+              it. Dropped rather than hidden at a breakpoint: the masthead
+              already gives the season count and the footer already gives the
+              range, so it was the third place on the page saying it. */}
         </div>
       </nav>
 
