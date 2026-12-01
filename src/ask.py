@@ -1209,6 +1209,44 @@ def archive_stats(db: Path | None = None) -> dict:
                 e["act"] += 1.0 if r["outcome"] == "W" else 0.5 if r["outcome"] == "T" else 0.0
                 e["n"] += 1
 
+        # The roll of champions, taken from the final itself rather than from
+        # `final_standing = 1`. Same answer, more of it: who they beat and by
+        # how much, which is the part anyone actually remembers. It also
+        # cannot name a champion for a season whose final has not been played,
+        # because there is no row until it has.
+        champions = []
+        if has_round:
+            for r in con.execute("""
+                SELECT tw.year, tw.week, tw.outcome,
+                       tw.team_id AS a_id, tw.opponent_id AS b_id,
+                       tw.score   AS a_score, tw.opponent_score AS b_score,
+                       ta.team_name AS a_name, ta.owner_name AS a_owner,
+                       tb.team_name AS b_name, tb.owner_name AS b_owner
+                FROM team_weeks tw
+                JOIN teams ta ON ta.league_id = tw.league_id AND ta.year = tw.year
+                             AND ta.team_id = tw.team_id
+                JOIN teams tb ON tb.league_id = tw.league_id AND tb.year = tw.year
+                             AND tb.team_id = tw.opponent_id
+                WHERE tw.league_id = ? AND tw.playoff_round = 'Championship'
+                  AND tw.outcome IN ('W','L','T') AND tw.team_id < tw.opponent_id
+                ORDER BY tw.year DESC
+            """, (MCFL_LEAGUE_ID,)):
+                # ESPN's recorded result, not the larger number - two finals
+                # in this archive were reached through games that finished
+                # level on points.
+                won_a = r["outcome"] == "W"
+                win, lose = ("a", "b") if won_a else ("b", "a")
+                champions.append({
+                    "year": r["year"], "week": r["week"],
+                    "team_id": r[f"{win}_id"],
+                    "team": display_team(r[f"{win}_name"]),
+                    "manager": manager_of(r[f"{win}_owner"], r[f"{win}_name"]),
+                    "score": r[f"{win}_score"],
+                    "runner_up": display_team(r[f"{lose}_name"]),
+                    "runner_up_manager": manager_of(r[f"{lose}_owner"], r[f"{lose}_name"]),
+                    "runner_up_score": r[f"{lose}_score"],
+                })
+
         name_of = {(r["year"], r["team_id"]): r["franchise"] for r in standings}
         luck = [{
             "year": y, "team_id": tid,
@@ -1227,6 +1265,7 @@ def archive_stats(db: Path | None = None) -> dict:
             "luck": sorted(luck, key=lambda r: -r["diff"]),
             "scoring": scoring,
             "standings": standings,
+            "champions": champions,
             "franchises": sorted(franchises, key=lambda f: -f["win_pct"]),
         }
     finally:

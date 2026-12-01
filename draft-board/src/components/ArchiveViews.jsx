@@ -32,6 +32,67 @@ const fmtNum = (v, d = 0) =>
 
 const record = (r) => `${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ""}`;
 
+/** Points, trimmed of a pointless .0 - a score is read, not computed on. */
+const pts = (v) => (v == null ? "\u2014"
+  : Number.isInteger(v) ? String(v) : Number(v).toFixed(1));
+
+/**
+ * The roll of champions, newest first.
+ *
+ * The table above counts titles; this says whose they were. A column reading
+ * "4" is a fact about a manager, but a league remembers the games - so each
+ * row is the final itself: the team as it was named that season, who it beat,
+ * and the score.
+ *
+ * Teams, not managers, because that is what a title is won under. Several
+ * people have run four or five team names across the archive and the trophy
+ * belongs to the one that was on the roster that December.
+ */
+function Champions({ rows }) {
+  if (!rows?.length) return null;
+  return (
+    <section className="mt-10 border-t border-line pt-8">
+      <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
+        The roll
+      </p>
+      <h3 className="mt-2 font-serif text-[26px] leading-tight text-ink">
+        Every champion
+      </h3>
+      <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-ink-muted">
+        Won on the field, not in the standings: the winner of each season's
+        final. In most years that is not the team that finished first in the
+        regular season.
+      </p>
+
+      <div className="mt-5 border-t border-line">
+        {rows.map((c) => (
+          <div key={c.year}
+               className="grid items-baseline gap-3 border-b border-line py-2.5"
+               style={{ gridTemplateColumns:
+                 "3.25rem minmax(0,1fr) minmax(4.5rem,auto)" }}>
+            <span className="font-serif text-[16px] text-ink-muted tabular-nums">
+              {c.year}
+            </span>
+            <span className="min-w-0 text-[13px]">
+              <span className="font-semibold text-ink">{c.team}</span>
+              {c.manager && (
+                <span className="text-ink-faint"> · {c.manager}</span>
+              )}
+              <span className="text-ink-faint"> beat </span>
+              <span className="text-ink-muted">{c.runner_up}</span>
+            </span>
+            <span className="text-right text-[13px] tabular-nums">
+              <span className="font-semibold text-ink">{pts(c.score)}</span>
+              <span className="text-ink-faint">{"\u2013"}</span>
+              <span className="text-ink-muted">{pts(c.runner_up_score)}</span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** A horizontal bar drawn in the cell, scaled across the column. */
 const Spark = ({ value, max }) => (
   <span className="ml-2 inline-block h-1.5 w-16 align-middle bg-surface-hover">
@@ -475,6 +536,9 @@ export default function ArchiveViews({ stats, apiUrl, view = "records" }) {
             </div>
           )
           : <SortableTable columns={COLUMNS[view]} rows={rows} sort={sort} onSort={onSort} />}
+        {/* Under the all-time table, because it is the same question answered
+            the other way round: that counts titles, this names them. */}
+        {view === "records" && <Champions rows={stats.champions} />}
       </div>
 
       <p className="mt-3 text-[11.5px] text-ink-faint">
