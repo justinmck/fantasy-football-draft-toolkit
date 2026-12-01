@@ -426,30 +426,26 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
 
       <main className="mx-auto max-w-4xl px-5 py-11">
         {view === "ask" && (<>
-        <p className="text-[10.5px] uppercase tracking-[0.15em] text-ink-faint">
-          The McFL reference desk
-        </p>
-        <h2 className="mt-2.5 font-serif text-[42px] leading-[1.08] tracking-[-0.015em] text-ink">
-          Ask the archive.
-        </h2>
-        <p className="mt-3 text-[16px] text-ink-muted">
-          Eighteen seasons of league history, from 2009 to now.
-        </p>
-
-        {/* The one card that does the work */}
-        <section className="mt-9 border-t-[3px] border-accent bg-surface-panel p-6">
+        {/* No hero above this. The masthead already says McFL Stats and the
+            nav already says 2009-2026; a third heading saying "Ask the
+            archive" over "Eighteen seasons of league history" was the same
+            fact a third time, and it pushed the only thing anyone came for
+            most of the way down the screen. The card is the page. */}
+        <section className="border-t-[3px] border-accent bg-paper p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="font-serif text-[20px] text-ink">McFL Stat-Bot 🤖</h3>
-            <span className="text-[11.5px] text-ink-faint">Natural-language archive queries</span>
+            <h3 className="font-serif text-[20px] text-paper-ink">McFL Stat-Bot 🤖</h3>
+            <span className="text-[11.5px] text-paper-faint">
+              Natural-language archive queries
+            </span>
           </div>
-          <p className="mt-1 text-[14px] text-ink-muted">
+          <p className="mt-1 text-[14px] text-paper-muted">
             Ask a question. Settle a debate. Check the record.
           </p>
 
           {needsPassphrase && (
-            <div className="mt-4 border border-line bg-surface-sunken p-4">
-              <p className="text-[14px] text-ink">One-time setup</p>
-              <p className="mt-1 text-[13.5px] text-ink-muted">
+            <div className="mt-4 border border-paper-line/40 bg-paper-field p-4">
+              <p className="text-[14px] text-paper-ink">One-time setup</p>
+              <p className="mt-1 text-[13.5px] text-paper-muted">
                 Asking costs real money, so it's behind the league passphrase. Paste it
                 once and this device remembers.
               </p>
@@ -460,8 +456,9 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
                   onChange={(e) => setPassphrase(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && join()}
                   placeholder="League passphrase"
-                  className="h-10 flex-1 rounded-none border border-line bg-surface px-3
-                    text-[14px] text-ink outline-none focus:border-accent"
+                  className="h-10 flex-1 rounded-none border border-paper-line/60 bg-white px-3
+                    text-[14px] text-paper-ink placeholder:text-paper-faint
+                    outline-none focus:border-accent"
                 />
                 <button onClick={join}
                         className="h-10 bg-accent-fill px-4 text-[13px] font-semibold text-white
@@ -472,16 +469,19 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
             </div>
           )}
 
-          <div className="mt-4 flex flex-col gap-2 border border-line bg-surface p-2
+          <div className="mt-4 flex flex-col gap-2 border border-paper-line/60 bg-paper-field p-2
             sm:flex-row sm:items-center">
+            {/* The placeholder is not a sample question. The buttons
+                underneath are the samples, and a placeholder that looks like
+                one reads as already filled in. */}
             <input
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && submit()}
-              placeholder="Has anyone ever started 0-6?"
+              placeholder="What do you want to know?"
               maxLength={500}
-              className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[16px] text-ink
-                placeholder:text-ink-faint outline-none"
+              className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[16px] text-paper-ink
+                placeholder:text-paper-faint outline-none"
             />
             <button
               onClick={() => submit()}
@@ -502,8 +502,9 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
                 <button
                   key={s}
                   onClick={() => { setQuestion(s); submit(s); }}
-                  className="border border-line px-3 py-1.5 text-[12.5px] text-ink-muted
-                    transition-colors hover:border-accent/60 hover:text-ink"
+                  className="border border-paper-line/50 px-3 py-1.5 text-[12.5px]
+                    text-paper-muted transition-colors hover:border-accent
+                    hover:bg-paper-hover hover:text-paper-ink"
                 >
                   {s}
                 </button>
@@ -511,7 +512,7 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
             </div>
           )}
 
-          <p className="mt-4 text-[11.5px] leading-relaxed text-ink-faint">
+          <p className="mt-4 text-[11.5px] leading-relaxed text-paper-faint">
             Answers are generated from the league database and come with the SQL behind
             them. Figures come from ESPN's record of the league; if something looks wrong,
             check the query.

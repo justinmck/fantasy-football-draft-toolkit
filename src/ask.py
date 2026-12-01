@@ -131,6 +131,12 @@ TEAM_RENAMES = {
     # Ryan's last four seasons ran under his own name; the two before that
     # were Team McDowell, which is the name the league knew the franchise by.
     _norm("RYAN MCDOWELL"): "Team McDowell",
+    # Casing only. ESPN stored Gerald's 2013 team lowercase, which reads as a
+    # typo next to every other name in the archive. Michael ran a team by the
+    # same name in 2011 and normalises to the same key - harmless, because the
+    # correction they both get is identical and franchise identity is the
+    # manager, not the name, so the two seasons stay apart.
+    _norm("TEAM MCKENDRY"): "Team McKendry",
 }
 
 # McKendrys on one side, McDowells on the other. Division *names* live on the

@@ -59,6 +59,31 @@ export default {
           fill: "#2563eb",      // button backgrounds — 5.2:1 with white text
           "fill-hover": "#1d4ed8",
         },
+        // The one light surface on the site: the ask card.
+        //
+        // Everything else is dark by choice, and the card that matters most
+        // was losing to its neighbours because it was the same dark as them -
+        // a panel among panels. Parchment is the only thing on the page that
+        // is not, so it reads as the object rather than as another section,
+        // and it suits a page that calls itself a reference desk.
+        //
+        // A light surface needs its own ink ladder; the dark one is unusable
+        // on it. Same method as above - composited, not eyeballed - and the
+        // ratios are against `paper.DEFAULT`:
+        //   ink 14.3:1, muted 7.1:1, faint 4.8:1, all clearing AA.
+        // `line` is 3.4:1, which is the threshold for a control boundary
+        // rather than for text. The accent is deliberately absent as *text*
+        // here: #2563eb on parchment is 4.2:1 and fails. It stays a fill,
+        // where white on it is 5.2:1.
+        paper: {
+          DEFAULT: "#f1e7d6",   // the card
+          field: "#fffcf5",     // the input, lifted off the card
+          hover: "#e7dac4",
+          line: "#8f7a57",
+          ink: "#1c1917",
+          muted: "#504a43",
+          faint: "#6b635a",
+        },
         good: "#34d399",
         bad: "#f87171",
         warn: "#fbbf24",
