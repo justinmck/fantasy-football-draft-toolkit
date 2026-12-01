@@ -483,12 +483,16 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
               className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[16px] text-paper-ink
                 placeholder:text-paper-faint outline-none"
             />
+            {/* Disabled gets its own colours rather than opacity: on the dark
+                panel 40% read as "off", but on parchment it is a pale blue
+                button that still looks pressable. */}
             <button
               onClick={() => submit()}
               disabled={busy || !question.trim()}
               className="inline-flex h-11 items-center justify-center gap-2 bg-accent-fill px-5
                 text-[14px] font-semibold text-white transition-colors
-                hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:opacity-40"
+                hover:bg-accent-fill-hover disabled:cursor-not-allowed
+                disabled:bg-paper-hover disabled:text-paper-muted"
             >
               {busy && <Loader2 size={15} className="animate-spin" />}
               {busy ? "Thinking" : "Ask McFL Stat-Bot 🤖"}
