@@ -128,9 +128,12 @@ NICKNAMES = {(_norm(o), _norm(t)): n for o, t, n in _NICKNAMES_RAW}
 # left unmapped prints a real person's surname into a shared answer.
 TEAM_RENAMES = {
     _norm("TIM EDWARDS"): "Tim's Team",
-    # Ryan's last four seasons ran under his own name; the two before that
-    # were Team McDowell, which is the name the league knew the franchise by.
-    _norm("RYAN MCDOWELL"): "Team McDowell",
+    # Ryan's franchise under both names it ever used: "Team McDowell" in
+    # 2009-2010 and his own full name from 2011. Abbreviated for the same two
+    # reasons as the McKendry entry below - it matches the division labels,
+    # and the site is public.
+    _norm("RYAN MCDOWELL"): "Team McD",
+    _norm("TEAM MCDOWELL"): "Team McD",
     # Two teams ran under the family surname - Michael's in 2011, Gerald's in
     # 2013, the latter stored lowercase by ESPN. Abbreviated to match the
     # division labels (McK / McD) and to keep a surname off a public page.
