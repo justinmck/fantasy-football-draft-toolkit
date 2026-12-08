@@ -110,3 +110,67 @@
     background: transparent;
   }
 }
+
+/* The sample-question strip under the ask box.
+ *
+ * A marquee rather than a static row because there are fourteen of these now
+ * and only three or four fit across the card. Wrapping them onto four lines
+ * made the samples taller than the thing they are suggesting you use; a
+ * horizontal drift shows the range without taking the space.
+ *
+ * It pauses on hover and on focus, which is the whole reason this is safe to
+ * do: clicking a moving target is miserable, and the pointer arriving is a
+ * good enough signal that someone is reading rather than watching.
+ *
+ * Two copies of the list sit in the track and it travels exactly half its own
+ * width, so the loop has no seam. The second copy is `aria-hidden` and out of
+ * the tab order in the markup - visually it is the same strip continuing, but
+ * to a screen reader an unmarked duplicate is fourteen more buttons.
+ */
+@keyframes marquee-drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@layer components {
+  .marquee {
+    overflow: hidden;
+    /* Fade the ends instead of cutting a chip in half at the edge. */
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 2.5rem,
+                        #000 calc(100% - 2.5rem), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 2.5rem,
+                #000 calc(100% - 2.5rem), transparent);
+  }
+
+  .marquee-track {
+    display: flex;
+    width: max-content;
+    animation: marquee-drift 75s linear infinite;
+  }
+
+  /* `:active` is the touch case and it is not optional. A phone has no
+     hover, so without it the strip never stops and every tap is aimed at a
+     target that is still moving - the finger lands on the chip beside the
+     one someone meant. Pressing down pauses it, and the browser hit-tests
+     the click on release, by which point nothing has moved. */
+  .marquee:hover .marquee-track,
+  .marquee:active .marquee-track,
+  .marquee:focus-within .marquee-track,
+  .marquee-held .marquee-track {
+    animation-play-state: paused;
+  }
+
+  /* Motion off: a plain scrollable row, so every question is still reachable
+     rather than the extra eleven being hidden behind an animation that is
+     never going to run. */
+  @media (prefers-reduced-motion: reduce) {
+    .marquee {
+      overflow-x: auto;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+    .marquee-track {
+      animation: none;
+    }
+  }
+}

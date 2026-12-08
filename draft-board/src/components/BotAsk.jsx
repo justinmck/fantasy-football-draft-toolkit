@@ -239,10 +239,40 @@ function toPlainText({ answer, url }) {
 
 // Grounded in what the archive can actually answer well, and in the questions
 // that turned out to be interesting while building it.
+//
+// Each one was checked against the archive by hand before being listed - not
+// that the bot phrases it well, but that the rows exist to answer it at all. A
+// suggestion that comes back "I can't answer that from the archive" is worse
+// than no suggestion, because it is the site telling you, in its own words,
+// that the first thing it offered you doesn't work.
+//
+// So none of these cross the three data floors (player_weeks from 2018,
+// roster_weeks from 2020, projected ranks from 2021). They are whole-archive
+// questions, which is also what someone who has just arrived is most likely to
+// want: the league's history, not last Tuesday.
+//
+// "Undefeated" stays in even though the answer is no - nobody has ever done it
+// - because "has anyone" questions are worth asking precisely when you don't
+// know, and the near-misses are the interesting part of that answer.
+//
+// Ordered so the opening few read as an invitation rather than as a database
+// query. The strip starts from the left, so the first two are what most people
+// see before it has moved at all.
 const SUGGESTIONS = [
   "Has anyone ever started 0-6?",
+  "Who's won the most championships?",
   "How bad is Husky Express?",
+  "What's the biggest blowout in league history?",
   "Who has the most last-place finishes?",
+  "Which team has been the unluckiest?",
+  "Has anyone gone undefeated in the regular season?",
+  "What's the closest Championship ever?",
+  "Who scored the most points and still missed the playoffs?",
+  "Which franchise chokes in the playoffs?",
+  "Who has the best all-time win percentage?",
+  "Has a last-place team ever won the title the next year?",
+  "Which manager has the longest title drought?",
+  "Who has the best record against the Flying Eagles?",
 ];
 
 // --- the page --------------------------------------------------------------
@@ -257,6 +287,7 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
   const [copied, setCopied] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
   const [showSql, setShowSql] = useState(false);
+  const [held, setHeld] = useState(false);
   const [stats, setStats] = useState(null);
   // "ask" is its own page rather than a card stacked above the tables: the
   // two are different jobs, and the bot reads as an afterthought under a
@@ -338,6 +369,21 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
   // they are the same, and this still produces a working link when `apiUrl`
   // is the empty string.
   const shareUrl = answer ? `${window.location.origin}${answer.url}` : "";
+
+  // Touch has no hover, so the CSS pause never fires on a phone and every tap
+  // is aimed at a chip that is still moving. `:active` covers it in Chrome,
+  // but iOS only applies `:active` to an ancestor under conditions that are
+  // not worth betting the only control on the page on - so the press is
+  // tracked explicitly here as well.
+  //
+  // The resume is deliberately late. A tap is touchend *then* click, and the
+  // browser hit-tests the click at the touch point; restarting the animation
+  // on touchend risks the chip sliding out from under the finger in between,
+  // which is exactly the bug the pause exists to prevent.
+  const hold = useCallback(() => setHeld(true), []);
+  const release = useCallback(() => {
+    setTimeout(() => setHeld(false), 600);
+  }, []);
 
   const copy = useCallback(async () => {
     try {
@@ -504,19 +550,40 @@ export default function BotAsk({ apiUrl, getAuthHeaders, onToken }) {
             </button>
           </div>
 
+          {/* Two identical copies, travelling half the track's width. The
+              second is scenery - hidden from assistive tech and skipped by
+              Tab - so the list is announced once even though it is drawn
+              twice. Rounded here and nowhere else on the site: the rest is
+              square by design, but these are the one control that is an
+              offer rather than a part of the furniture, and a softer shape
+              is what reads as "you can pick one of these". */}
           {!answer && !busy && (
-            <div className="mt-3.5 flex flex-wrap gap-1.5">
-              {SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => { setQuestion(s); submit(s); }}
-                  className="border border-paper-line/50 px-3 py-1.5 text-[12.5px]
-                    text-paper-muted transition-colors hover:border-accent
-                    hover:bg-paper-hover hover:text-paper-ink"
-                >
-                  {s}
-                </button>
-              ))}
+            <div
+              className={`marquee -mx-6 mt-3.5 px-6 ${held ? "marquee-held" : ""}`}
+              onTouchStart={hold}
+              onTouchEnd={release}
+              onTouchCancel={release}
+            >
+              <div className="marquee-track">
+                {[0, 1].map((copy) => (
+                  <div key={copy} className="flex shrink-0 gap-2 pr-2"
+                       aria-hidden={copy === 1 ? true : undefined}>
+                    {SUGGESTIONS.map((s) => (
+                      <button
+                        key={s}
+                        tabIndex={copy === 1 ? -1 : undefined}
+                        onClick={() => { setQuestion(s); submit(s); }}
+                        className="shrink-0 whitespace-nowrap rounded-[14px] border
+                          border-paper-line/50 px-3.5 py-1.5 text-[12.5px]
+                          text-paper-muted transition-colors hover:border-accent
+                          hover:bg-paper-hover hover:text-paper-ink"
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
